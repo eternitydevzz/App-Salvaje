@@ -11,6 +11,8 @@ import type { ClaveTexto, IdiomaInterfaz } from "@/i18n/textos";
 import { SelectorIdioma, useIdioma } from "./Idioma";
 import { BotonTema } from "./Tema";
 import { GRUPOS_NAVEGACION, NAVEGACION, SUELTOS, enlaceActivo, tituloDocumento, type EnlaceNav } from "./navegacion";
+import { enlacesDe, menuDe, type ItemMenu } from "./navegacion-v2";
+import { ROLES, type Rol } from "@/lib/central/tipos";
 
 /** Aviso de Mi marca a la cabecera para que vuelva a pedir el logo al subirlo o quitarlo (regla 23) y el nombre al guardarlo (FR-006). */
 export const EVENTO_LOGO = "mclips:logo";
@@ -140,10 +142,12 @@ export interface EstadoCabecera {
   email: string | null;
   /** Errores sin arreglar (GET /api/errores?estado=pendientes), para el contador de «Errores» (P4); 0 si falla. */
   errores: number;
+  /** Modo central (v2): el rol en el cliente elegido (GET /api/sesion); con él la barra pinta menuDe(rol). Sin él, la de la v1. */
+  rol?: Rol;
 }
 
 export async function cargarEstadoCabecera(): Promise<EstadoCabecera> {
-  const s = await llamar<{ hay_cuenta: boolean; sesion_abierta: boolean; persona?: { email?: unknown } | null }>("/api/sesion");
+  const s = await llamar<{ hay_cuenta: boolean; sesion_abierta: boolean; persona?: { email?: unknown } | null; modo?: unknown; rol?: unknown }>("/api/sesion");
   if (s.error || (!s.datos.sesion_abierta && !s.datos.hay_cuenta)) return { sesion: false, nombre: null, email: null, errores: 0 };
   // Sin sesión, el nombre sale de GET /api/marca/publica (regla 39), que no pide sesión.
   const sesion = s.datos.sesion_abierta;
@@ -154,7 +158,8 @@ export async function cargarEstadoCabecera(): Promise<EstadoCabecera> {
   const nombre = !m.error && typeof m.datos.nombre === "string" && m.datos.nombre.trim() ? m.datos.nombre.trim() : null;
   const email = sesion && typeof s.datos.persona?.email === "string" ? s.datos.persona.email : null;
   const errores = e && !e.error && Array.isArray(e.datos.errores) ? e.datos.errores.length : 0;
-  return { sesion, nombre, email, errores };
+  const rol = sesion && s.datos.modo === "central" && ROLES.includes(s.datos.rol as Rol) ? (s.datos.rol as Rol) : undefined;
+  return rol ? { sesion, nombre, email, errores, rol } : { sesion, nombre, email, errores };
 }
 
 /** Repaso visual A5: el enlace activo del menú lateral se ve entero (el menú se desplaza lo justo; la página no se mueve). */
@@ -198,6 +203,26 @@ function BotonSalir() {
       {fallo && <span role="alert" className="chip mal basis-full !whitespace-normal">{t("g.salir_fallo")}</span>}
     </>
   );
+}
+
+/** Menú de la v2 por rol: enlaces sueltos arriba y, tras cada cabecera, su grupo (role="group", como el de la v1). */
+function MenuPorRol({ menu, activo, errores }: { menu: ItemMenu[]; activo: string | null; errores: number }) {
+  const { t } = useIdioma();
+  const bloques: { grupo: ClaveTexto | null; enlaces: EnlaceNav[] }[] = [{ grupo: null, enlaces: [] }];
+  for (const i of menu) {
+    if ("grupo" in i) bloques.push({ grupo: i.grupo, enlaces: [] });
+    else bloques[bloques.length - 1].enlaces.push(i);
+  }
+  return bloques.map((b, n) => {
+    const enlaces = b.enlaces.map((e) => <EnlaceLateral key={e.href} e={e} activo={activo === e.href} errores={errores} />);
+    if (!b.grupo) return enlaces;
+    return (
+      <div key={b.grupo} role="group" aria-labelledby={`grupo-v2-${n}`}>
+        <p id={`grupo-v2-${n}`} className="grupo">{t(b.grupo)}</p>
+        {enlaces}
+      </div>
+    );
+  });
 }
 
 /** Un enlace de la barra lateral, con su icono y, en «Errores», el contador (P4). */
@@ -260,12 +285,15 @@ export function CabeceraVista({
   }
   const conMarco = estado ? estado.sesion : ruta !== "/bienvenida";
   const nombre = estado?.nombre ?? t("app.nombre");
-  const activo = enlaceActivo(ruta, pestana);
+  // v2: con rol (modo central) el menú es el del rol; si no, el de la v1.
+  const menuRol: ItemMenu[] | null = estado?.rol ? menuDe(estado.rol) : null;
+  const enlaces = menuRol ? enlacesDe(menuRol) : NAVEGACION;
+  const activo = enlaceActivo(ruta, pestana, enlaces);
   const menu = useRef<HTMLElement>(null);
   const hayMenu = !!(sesion && estado);
   useEffect(() => verEnlaceActivo(menu.current), [activo, hayMenu]);
   // Inicio: el saludo (F6, como la maqueta); la entrada: «Bienvenida»; el resto: el nombre de su entrada del menú.
-  const titulo = t(ruta === "/" ? saludo : ruta === "/bienvenida" ? "f6.titulo_bienvenida" : (NAVEGACION.find((e) => e.href === activo)?.clave ?? "app.nombre"));
+  const titulo = t(ruta === "/" ? saludo : ruta === "/bienvenida" ? "f6.titulo_bienvenida" : (enlaces.find((e) => e.href === activo)?.clave ?? "app.nombre"));
 
   // La fecha y el saludo solo en el navegador: en el servidor saldrían los del momento de compilar.
   useEffect(() => {
@@ -298,7 +326,7 @@ export function CabeceraVista({
     <div className={conMarco ? "app" : "app app-sin-sesion"}>
       {/* Opción d: el título de la pestaña nombra la pantalla (VoiceOver lo anuncia al cambiar). React lo sube al <head>;
           por eso el layout no fija metadata.title (Next lo volvería a poner al hidratar). */}
-      <title>{tituloDocumento(ruta, pestana, t)}</title>
+      <title>{tituloDocumento(ruta, pestana, t, enlaces)}</title>
       {/* Opción d: con el menú lateral, el primer Tab salta directo a la pantalla (main#contenido). */}
       {conMarco && <a href="#contenido" className="saltar">{t("d.saltar")}</a>}
       {conMarco ? (
@@ -318,10 +346,12 @@ export function CabeceraVista({
           {sesion && estado && (
             <>
               <nav ref={menu} className="nav" aria-label={t("a3.nav_principal")}>
-                {SUELTOS.map((e) => (
-                  <EnlaceLateral key={e.href} e={e} activo={activo === e.href} errores={estado.errores} />
-                ))}
-                {GRUPOS_NAVEGACION.map((g) => (
+                {menuRol ? (
+                  <MenuPorRol menu={menuRol} activo={activo} errores={estado.errores} />
+                ) : (
+                  SUELTOS.map((e) => <EnlaceLateral key={e.href} e={e} activo={activo === e.href} errores={estado.errores} />)
+                )}
+                {!menuRol && GRUPOS_NAVEGACION.map((g) => (
                   <div key={g.id} role="group" aria-labelledby={`grupo-${g.id}`}>
                     <p id={`grupo-${g.id}`} className="grupo">{t(g.clave)}</p>
                     {g.enlaces.map((e) => (

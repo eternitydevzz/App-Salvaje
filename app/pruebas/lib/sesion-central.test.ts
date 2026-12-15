@@ -9,6 +9,7 @@ import { descifrar, claveMaestra } from "@/lib/cifrado";
 import * as sesion from "@/app/api/sesion/route";
 import * as recuperar from "@/app/api/sesion/recuperar/route";
 import { ErrorApiLocal } from "@/lib/api";
+import { fijarClienteActivo } from "@/lib/central/clientes";
 
 let db: Database.Database;
 let doble: DobleCentral;
@@ -168,7 +169,7 @@ describe("/api/sesion en modo central", () => {
 
   it("GET dice modo central, sin cuenta local que crear", async () => {
     const r = await sesion.GET(peticion("GET", "/api/sesion"));
-    expect(await r.json()).toEqual({ modo: "central", hay_cuenta: true, sesion_abierta: false, persona: null });
+    expect(await r.json()).toEqual({ modo: "central", hay_cuenta: true, sesion_abierta: false, persona: null, rol: null });
   });
 
   it("POST entra con Supabase (sin crear cuenta local ni clave de recuperación) y GET ve la sesión", async () => {
@@ -179,8 +180,13 @@ describe("/api/sesion en modo central", () => {
     expect(doble.llamadas.entrar).toBe(1);
     const cookie = cookieDe(r);
     const g = await sesion.GET(peticion("GET", "/api/sesion", { cookie }));
-    expect(await g.json()).toEqual({ modo: "central", hay_cuenta: true, sesion_abierta: true, persona: { id: MATEO.id, email: MATEO.email, idioma_interfaz: "es" } });
+    expect(await g.json()).toEqual({ modo: "central", hay_cuenta: true, sesion_abierta: true, persona: { id: MATEO.id, email: MATEO.email, idioma_interfaz: "es" }, rol: null });
     expect(db.prepare("SELECT COUNT(*) AS n FROM marca").get()).toEqual({ n: 0 });
+    // Tarea 0 (oleada 2): con cliente elegido, GET dice el rol para que la barra pinte menuDe(rol).
+    const token = cookie.slice(cookie.indexOf("=") + 1);
+    fijarClienteActivo(db, token, { id: "CLI1", nombre: "Hugo", rol: "clipper" });
+    const g2 = await sesion.GET(peticion("GET", "/api/sesion", { cookie }));
+    expect((await g2.json()).rol).toBe("clipper");
   });
 
   it("POST con credenciales malas → 401 credenciales, el mismo texto que la v1", async () => {

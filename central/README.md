@@ -13,6 +13,7 @@ supabase start            # levanta el local (puertos 54321–54324)
 supabase db reset         # aplica migraciones y semilla
 npx vitest run            # pruebas de esquema, RLS y funciones contra el local
 bash scripts/tipos.sh     # regenera app/src/lib/central/tipos-db.ts
+node scripts/crear-superadmin.ts persona@ejemplo.com   # superadmin y activa (solo local)
 supabase stop
 ```
 

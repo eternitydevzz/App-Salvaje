@@ -55,7 +55,7 @@ function repoConBundle(nombre = 'maestria-2026-12-20.bundle') {
   copyFileSync(path.join(REPO, '.gitignore'), path.join(raiz, '.gitignore'));
   writeFileSync(path.join(raiz, 'mac', 'leeme.txt'), 'versión 1\n');
   // Lo interno que mac/entrega-excluir.txt quita tiene que existir: si no, empaquetar.sh se para (lista mal escrita).
-  for (const d of ['docs', 'specs', '.specify', '.claude']) {
+  for (const d of ['docs', 'specs', '.specify', '.claude', 'mac/publico']) {
     mkdirSync(path.join(raiz, d), { recursive: true });
     writeFileSync(path.join(raiz, d, 'interno.md'), 'interno\n');
   }

@@ -1,0 +1,50 @@
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { menuDe, enlacesDe, type ItemMenu } from "@/componentes/navegacion-v2";
+import { rutaDe } from "@/componentes/navegacion";
+import { TEXTOS } from "@/i18n/textos";
+import { ROLES, type Rol } from "@/lib/central/tipos";
+
+const APP = path.resolve(__dirname, "../../src/app");
+
+/** El menú en la forma de `MENU` de docs/maqueta-v2.html: clave de pantalla o «|Grupo». */
+const forma = (items: ItemMenu[]) => items.map((i) => ("grupo" in i ? `|${TEXTOS.es[i.grupo]}` : i.href));
+
+describe("menuDe(rol): el MENU de la maqueta v2", () => {
+  const esperado: Record<Rol, string[]> = {
+    superadmin: ["/", "/clientes", "/equipo", "/clippers", "/cuentas", "|Crear", "/versiones", "/estilos", "/carruseles", "/fijados", "|Publicar", "/revision", "/trials", "|Gestión", "/pagos", "/formacion", "/logs", "/logs?pestana=errores", "/sistema", "/ajustes"],
+    admin: ["/", "/clientes", "/equipo", "/clippers", "/cuentas", "|Crear", "/versiones", "/estilos", "/carruseles", "/fijados", "|Publicar", "/revision", "/trials", "|Gestión", "/pagos", "/formacion", "/logs", "/logs?pestana=errores", "/ajustes"],
+    director: ["/", "/clippers", "/cuentas", "|Crear", "/versiones", "/estilos", "/carruseles", "/fijados", "|Publicar", "/revision", "/trials", "|Gestión", "/pagos", "/ajustes"],
+    admin_clippers: ["/", "/equipo", "/clippers", "/cuentas", "|Gestión", "/pagos", "/formacion", "/ajustes"],
+    clipper: ["/", "|Crear", "/versiones", "/carruseles", "/fijados", "|Lo mío", "/cuentas", "/pagos", "/formacion", "/ajustes"],
+    usuario: ["/", "/publicado", "/cuentas", "/ajustes"],
+  };
+  for (const rol of ROLES) it(rol, () => expect(forma(menuDe(rol))).toEqual(esperado[rol]));
+
+  it("nombres propios del clipper (Hoy, Mis cuentas, Mis pagos) y del usuario (Mi panel)", () => {
+    const nombre = (rol: Rol, href: string) => TEXTOS.es[enlacesDe(menuDe(rol)).find((e) => e.href === href)!.clave];
+    expect(nombre("clipper", "/")).toBe("Hoy");
+    expect(nombre("clipper", "/cuentas")).toBe("Mis cuentas");
+    expect(nombre("clipper", "/pagos")).toBe("Mis pagos");
+    expect(nombre("usuario", "/")).toBe("Mi panel");
+    expect(nombre("director", "/")).toBe("Inicio");
+    expect(nombre("director", "/versiones")).toBe("Editar");
+  });
+
+  it("cada enlace tiene su página, su icono y su texto en los dos idiomas", () => {
+    for (const rol of ROLES) {
+      for (const e of enlacesDe(menuDe(rol))) {
+        expect(fs.existsSync(path.join(APP, rutaDe(e.href), "page.tsx")), `falta la página de ${e.href}`).toBe(true);
+        expect(e.icono, `${e.href} sin icono`).toBeTruthy();
+        expect(TEXTOS.es[e.clave], `es.${e.clave}`).toBeTruthy();
+        expect(TEXTOS.en[e.clave], `en.${e.clave}`).toBeTruthy();
+      }
+      for (const i of menuDe(rol)) if ("grupo" in i) expect(TEXTOS.en[i.grupo]).toBeTruthy();
+    }
+  });
+
+  it("«Errores» lleva el contador", () => {
+    expect(enlacesDe(menuDe("admin")).find((e) => e.href === "/logs?pestana=errores")?.contador).toBe("errores");
+  });
+});

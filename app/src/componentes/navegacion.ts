@@ -84,23 +84,23 @@ export function rutaDe(href: string): string {
 
 /**
  * El enlace que se marca con aria-current: el de la ruta, salvo Logs con la pestaña Errores (P4), que marca «Errores».
- * Los enlaces con ancla (Guiones) nunca se marcan: son una sección de otra pantalla.
+ * Los enlaces con ancla (Guiones) nunca se marcan: son una sección de otra pantalla. `enlaces`: el menú en uso (v2: el del rol).
  */
-export function enlaceActivo(ruta: string, pestana: string | null): string | null {
+export function enlaceActivo(ruta: string, pestana: string | null, enlaces: EnlaceNav[] = NAVEGACION): string | null {
   if (ruta === "/logs" && pestana === "errores") return "/logs?pestana=errores";
-  const exacto = NAVEGACION.find((e) => e.href === ruta)?.href;
+  const exacto = enlaces.find((e) => e.href === ruta)?.href;
   if (exacto) return exacto;
   // El detalle de una pantalla del menú (/carruseles/<id>) marca su entrada. Inicio («/») no cuenta.
-  return NAVEGACION.find((e) => e.href !== "/" && !/[?#]/.test(e.href) && ruta.startsWith(`${e.href}/`))?.href ?? null;
+  return enlaces.find((e) => e.href !== "/" && !/[?#]/.test(e.href) && ruta.startsWith(`${e.href}/`))?.href ?? null;
 }
 
 /**
  * Título de la pestaña del navegador (opción d): «<pantalla> · Maestria Clips», así VoiceOver dice en qué pantalla estás.
  * Inicio usa «Inicio» (no el saludo de la cabecera); una ruta sin entrada en el menú, solo «Maestria Clips».
  */
-export function tituloDocumento(ruta: string, pestana: string | null, t: (clave: ClaveTexto) => string): string {
+export function tituloDocumento(ruta: string, pestana: string | null, t: (clave: ClaveTexto) => string, enlaces: EnlaceNav[] = NAVEGACION): string {
   const app = t("app.nombre");
-  const activo = enlaceActivo(ruta, pestana);
-  const clave = ruta === "/bienvenida" ? "f6.titulo_bienvenida" : NAVEGACION.find((e) => e.href === activo)?.clave;
+  const activo = enlaceActivo(ruta, pestana, enlaces);
+  const clave = ruta === "/bienvenida" ? "f6.titulo_bienvenida" : enlaces.find((e) => e.href === activo)?.clave;
   return clave ? `${t(clave)} · ${app}` : app;
 }

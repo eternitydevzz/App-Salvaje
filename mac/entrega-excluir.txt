@@ -13,3 +13,6 @@ docs
 specs
 .specify
 .claude
+
+# Preparación del repo público (lleva los nombres reales de los clientes para anonimizarlos).
+mac/publico

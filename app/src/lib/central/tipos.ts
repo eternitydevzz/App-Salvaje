@@ -1,119 +1,40 @@
-// Tipos del contrato del central (plan 2026-12-15-v2-oleada1-central.md, «Contrato del central»), escritos a mano.
-// El orquestador los cambiará por los generados (`tipos-db.ts`, tarea A5). Fechas en ISO (timestamptz llega como texto).
+// Tipos del contrato del central (specs/002-maestria-clips-v2/contracts/central.md), derivados de los generados
+// (`tipos-db.ts`, `bash central/scripts/tipos.sh`). Las columnas son las de la base; aquí solo se estrechan las que el
+// central limita con un check (estado, rol, tipo, red) y los jsonb que la app lee como objeto. Fechas en ISO.
+import type { Database } from "./tipos-db";
+
+type Tablas = Database["public"]["Tables"];
+
+/** Fila tal como la devuelve el central (generada). */
+export type FilaCentral<T extends keyof Tablas> = Tablas[T]["Row"];
+
+/** La fila generada con algunas columnas estrechadas (deben existir en la tabla). */
+type Estrecha<T extends keyof Tablas, C extends { [K in keyof FilaCentral<T>]?: unknown }> = Omit<FilaCentral<T>, keyof C> & C;
 
 /** Los 6 roles exactos de la v2. `superadmin` no es valor de `membresia.rol`: sale de `persona.es_superadmin`. */
 export type Rol = "superadmin" | "admin" | "director" | "admin_clippers" | "clipper" | "usuario";
 export const ROLES: readonly Rol[] = ["superadmin", "admin", "director", "admin_clippers", "clipper", "usuario"];
+type RolMembresia = Exclude<Rol, "superadmin">;
 
-interface Comunes {
-  creado_en: string;
-  eliminado_en: string | null;
-}
-
-export interface PersonaCentral extends Comunes {
-  id: string; // uuid de auth.users
-  email: string;
-  nombre: string;
-  carpeta_drive: string | null;
-  estado: "pendiente" | "activa" | "bloqueada";
-  es_superadmin: boolean;
-}
-
-export interface ClienteCentral extends Comunes {
-  id: string;
-  nombre: string;
-  logo_url: string | null;
-  datos_marca: Record<string, unknown>;
-}
-
-export interface MembresiaCentral extends Comunes {
-  id: string;
-  persona_id: string;
-  cliente_id: string;
-  rol: Exclude<Rol, "superadmin">;
-  responsable_id: string | null;
-  en_prueba: boolean;
-}
-
-export interface CuentaSocialCentral extends Comunes {
-  id: string;
-  cliente_id: string;
-  red: "instagram" | "tiktok" | "youtube" | "facebook";
-  usuario: string;
-  clipper_id: string | null;
-  compartida: boolean;
-  ubicacion: Record<string, unknown> | null;
-  zernio_cuenta_id: string | null;
-}
-
-export interface PublicacionCentral extends Comunes {
-  id: string;
-  cliente_id: string;
-  cuenta_social_id: string;
-  persona_id: string;
-  version_id: string;
-  huella_dhash: string;
-  tipo: "trial" | "feed" | "carrusel" | "fijado";
-  estado: string;
-  zernio_post_id: string | null;
-  publicada_en: string | null;
-}
-
-export interface MetricaCentral extends Comunes {
-  id: string;
-  publicacion_id: string;
-  leida_en: string;
-  vistas: number;
-  likes: number;
-  comentarios: number;
-  compartidos: number;
-  guardados: number | null;
-  retencion: number | null;
-}
-
-export interface EventoClipCentral extends Comunes {
-  id: string;
-  cliente_id: string;
-  persona_id: string;
-  clip_id: string;
-  tipo: "editado" | "subido";
-  ocurrido_en: string;
-}
-
-export interface EncargoCentral extends Comunes {
-  id: string;
-  cliente_id: string;
-  pedido_por: string;
-  ejecuta: string;
-  tipo: "publicar" | "crear_versiones";
-  datos: Record<string, unknown>;
-  estado: "pendiente" | "en_curso" | "hecho" | "fallido";
-  resultado: Record<string, unknown> | null;
-  actualizado_en: string;
-}
-
-export interface ActividadCentral extends Comunes {
-  id: string;
-  cliente_id: string | null;
-  persona_id: string | null;
-  rol: string | null;
-  quien: string;
-  clave_nombre: string | null;
-  tipo: string;
-  donde: string;
-  resultado: string;
-  detalle: Record<string, unknown> | null;
-}
-
-export interface ErrorAppCentral extends Comunes {
-  id: string;
-  cliente_id: string | null;
-  persona_id: string | null;
-  sitio: string;
-  texto: string;
-  codigo: string | null;
-  arreglado_en: string | null;
-}
+export type PersonaCentral = Estrecha<"persona", { estado: "pendiente" | "activa" | "bloqueada" }>;
+export type ClienteCentral = Estrecha<"cliente", { datos_marca: Record<string, unknown> }>;
+export type MembresiaCentral = Estrecha<"membresia", { rol: RolMembresia }>;
+export type CuentaSocialCentral = Estrecha<"cuenta_social", { red: "instagram" | "tiktok" | "youtube" | "facebook"; ubicacion: Record<string, unknown> | null }>;
+export type PublicacionCentral = Estrecha<"publicacion", { tipo: "trial" | "feed" | "carrusel" | "fijado" }>;
+export type MetricaCentral = FilaCentral<"metrica">;
+export type EventoClipCentral = Estrecha<"evento_clip", { tipo: "editado" | "subido" }>;
+export type EncargoCentral = Estrecha<
+  "encargo",
+  {
+    tipo: "publicar" | "crear_versiones";
+    datos: Record<string, unknown>;
+    estado: "pendiente" | "en_curso" | "hecho" | "fallido";
+    resultado: Record<string, unknown> | null;
+  }
+>;
+export type ActividadCentral = Estrecha<"actividad", { detalle: Record<string, unknown> | null }>;
+export type ErrorAppCentral = FilaCentral<"error_app">;
+export type SolicitudAccesoCentral = Estrecha<"solicitud_acceso", { estado: "pendiente" | "aprobada" | "rechazada"; rol: RolMembresia | null }>;
 
 /** Tablas a las que la app sube filas por la bandeja (B4) y la migración v1 (B6). */
-export type TablaBandeja = "actividad" | "error_app" | "publicacion" | "evento_clip" | "metrica" | "cliente" | "cuenta_social";
+export type TablaBandeja = Extract<keyof Tablas, "actividad" | "error_app" | "publicacion" | "evento_clip" | "metrica" | "cliente" | "cuenta_social">;

@@ -64,7 +64,7 @@ Todos los `error.codigo` que puede escribir un motor en `resultado.json`. «comu
 | `cierre_inesperado` | comun | Lo escribe `lanzar()`: el motor murió sin dejar un `resultado.json` válido | Mensaje; sin Reintentar |
 | `tiempo_agotado` | comun | Lo escribe `lanzar()`: el motor superó su límite de tiempo y se detuvo | Mensaje; sin Reintentar |
 | `falta_programa` | comun | ffmpeg, ffprobe, exiftool, whisper-cli o yt-dlp no están en el PATH | Mensaje (instalador); sin Reintentar |
-| `video_ilegible` | comun, descargar, limpiar, recortar, reelkit, transcribir, versiones | ffprobe/ffmpeg no lee el vídeo o un fotograma; archivo dañado, truncado o que no es vídeo; lo descargado no es un vídeo | Mensaje; sin Reintentar |
+| `video_ilegible` | comun, descargar, fijado_youtube, limpiar, recortar, reelkit, transcribir, versiones | ffprobe/ffmpeg no lee el vídeo o un fotograma; archivo dañado, truncado o que no es vídeo; lo descargado no es un vídeo | Mensaje; sin Reintentar |
 | `sin_imagen` | comun | El archivo no tiene pista de vídeo (solo sonido) | Mensaje; sin Reintentar |
 | `titulo_invalido` | comun | `opciones.titulo_texto` vacío o de más de 120 caracteres | Mensaje; sin Reintentar |
 | `titulo_fallido` | comun | HyperFrames no pudo dibujar el PNG del título | Mensaje; sin Reintentar |
@@ -76,7 +76,7 @@ Todos los `error.codigo` que puede escribir un motor en `resultado.json`. «comu
 | `formato_no_admitido` | limpiar | exiftool no sabe escribir ese formato (solo MP4 o MOV) | Mensaje; sin Reintentar |
 | `limpieza_fallida` | limpiar | exiftool falla por otro motivo | Mensaje; sin Reintentar |
 | `ubicacion_invalida` | limpiar | `opciones.ubicacion` sin latitud/longitud numéricas en rango | Mensaje; sin Reintentar |
-| `opciones_invalidas` | recortar, reelkit, carrusel | `min_s`/`max_s` no son segundos > 0 con `min_s` ≤ `max_s`, o `max_clips` no es un entero de 1 a 20 (recortar); `opciones.mejoras` no es un objeto de `enfasis`, `muletillas`, `umbral_auto`, `cierre_sync`, `volumen` con true/false (reelkit); `opciones.orden` desconocida, sin `opciones.marca`, ficha mal formada, slide `n` fuera de la ficha, `lista` que no son números, o la orden pide una ficha que aún no existe (carrusel) | Mensaje; sin Reintentar |
+| `opciones_invalidas` | recortar, reelkit, carrusel, fijado_youtube | `min_s`/`max_s` no son segundos > 0 con `min_s` ≤ `max_s`, o `max_clips` no es un entero de 1 a 20 (recortar); `opciones.mejoras` no es un objeto de `enfasis`, `muletillas`, `umbral_auto`, `cierre_sync`, `volumen` con true/false (reelkit); `opciones.orden` desconocida, sin `opciones.marca`, ficha mal formada, slide `n` fuera de la ficha, `lista` que no son números, o la orden pide una ficha que aún no existe (carrusel) | Mensaje; sin Reintentar |
 | `tramo_invalido` | recortar | `opciones.tramo` no es `{inicio, fin}` con números finitos, 0 ≤ `inicio` < `fin` ≤ duración de la imagen + 0,01 s y de 8 a 90 s de largo (con `tramo` se ignoran `max_clips`, `min_s` y `max_s`) | Mensaje; sin Reintentar |
 | `sin_candidatos` | recortar | No hay ningún tramo de habla de al menos `min_s` dentro de la imagen | Mensaje; sin Reintentar |
 | `corte_fallido` | recortar | ffmpeg no pudo cortar un clip | Mensaje; sin Reintentar |
@@ -95,7 +95,7 @@ Todos los `error.codigo` que puede escribir un motor en `resultado.json`. «comu
 | `preparacion_fallida` | reelkit | ffmpeg no pudo cortar silencios y acelerar | Mensaje; sin Reintentar |
 | `clip_muy_corto` | reelkit | La voz no da para montar el estilo ni encogiendo sus tiempos | Mensaje; sin Reintentar |
 | `reelkit_fallido` | reelkit | `reelkit.py init` falló | Mensaje; sin Reintentar |
-| `render_fallido` | reelkit | `reelkit.py render` falló o no dejó `renders/reel.mp4` | Mensaje; sin Reintentar |
+| `render_fallido` | reelkit, fijado_youtube | `reelkit.py render` falló o no dejó `renders/reel.mp4`; HyperFrames no dibujó las tarjetas del fijado (fijado_youtube) | Mensaje; sin Reintentar |
 | `idioma_invalido` | transcribir | `opciones.idioma` no es un texto | Mensaje; sin Reintentar |
 | `falta_modelo` | transcribir | No se encuentra el modelo de Whisper en ninguna de sus carpetas | Mensaje (instalador); sin Reintentar |
 | `audio_ilegible` | transcribir | ffmpeg no pudo sacar el sonido a WAV | Mensaje; sin Reintentar |
@@ -112,6 +112,12 @@ Todos los `error.codigo` que puede escribir un motor en `resultado.json`. «comu
 | `ficha_con_fallos` | carrusel | `ficha.py comprobar` frena la generación (`FICHA CON FALLOS`; el detalle lleva los fallos) | Mensaje con los avisos de la ficha; sin Reintentar |
 | `fallo_carrusel` | carrusel | El kit falló por otro motivo (también si la simulación de Codex no se pudo preparar) | Mensaje (se puede volver a lanzar); sin Reintentar |
 | `version_fallida` | versiones | ffmpeg no pudo crear una de las 5 versiones | Mensaje; sin Reintentar |
+| `sin_frases` | fijado_youtube | El bloc no trae ninguna frase con texto (v2, F8) | Mensaje; sin Reintentar |
+| `demasiadas_frases` | fijado_youtube | El bloc trae más de 100 frases (v2, F8) | Mensaje con cuántas sobran; sin Reintentar |
+| `frase_larga` | fijado_youtube | Una frase pasa de 150 caracteres (v2, F8) | Mensaje con el número de la frase; sin Reintentar |
+| `sin_frame` | fijado_youtube | Ni `entradas.frame` (foto) ni `entradas.video` (v2, F8) | Mensaje; sin Reintentar |
+| `frame_ilegible` | fijado_youtube | ffmpeg no lee la foto del frame (v2, F8) | Mensaje; sin Reintentar |
+| `segundo_fuera` | fijado_youtube | `opciones.segundo` está en o más allá del final de la imagen del vídeo (v2, F8) | Mensaje con lo que dura; sin Reintentar |
 
 ### reelkit · `entradas.musica` (música de la marca, diseño 2026-12-14 parte B)
 
@@ -141,6 +147,7 @@ Todos los `error.codigo` que puede escribir un motor en `resultado.json`. «comu
 | `voz` | texto + voz | audio (ElevenLabs o VoiceStudio) |
 | `avatar` | guion + avatar | vídeo (HeyGen) |
 | `objeto3d` | `opciones.objeto` (carpeta, monedas, trofeo, cohete, bombilla, check, cruz, regalo, corazon, rayo, reloj, maletin, estrella, flecha, candado, megafono, diana, casa; los 10 últimos desde el 14-dic) + colores de la marca | `objeto.webm` (VP9 con alfa, 480×480), hecho en Blender sin ventana (2026-12-14) |
+| `fijado_youtube` | `frame` (foto) o `video` + `opciones.segundo`; `opciones.frases` (1–100, ≤ 150 caracteres), `opciones.canal` | `fijado-NN.jpg` 1080×1350 por frase, tarjeta estilo YouTube dibujada con HyperFrames, sin metadatos (v2, F8, 2026-12-15) |
 
 - **Objeto 3D del gancho (2026-12-14, diseño `gancho-3d`).** Si el spec de reelkit trae `hook.archivo` = `assets/3d/obj3d_99.webm` y ese archivo existe (la app lo pasa en la entrada `obj3d_99`, que `ejecutar.py` copia a `assets/3d/`), el motor monta ese vídeo de la primera palabra al fin del gancho, encima del texto (debajo si `hook.y` < 420). `hook.objeto` y `hook.origen` son de la app: el motor no los usa.
 

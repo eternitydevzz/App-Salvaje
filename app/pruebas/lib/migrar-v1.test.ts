@@ -2,48 +2,21 @@
 // publicaciones y métricas, por la bandeja de B4. Solo superadmin; repetirla no duplica. Doble del central.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type Database from "better-sqlite3";
-import { prepararApp, peticion, cookieDe } from "../ayuda";
+import { prepararApp, peticion } from "../ayuda";
 import { DobleCentral, MATEO, FERNANDO, ID_HUGO, activarModoCentral, desactivarModoCentral } from "../doble-central";
-import { crearCuenta, crearVersion, entrarComo, type Ids } from "../central-fixtura";
+import { crearBaseV1, entrarComo, type Ids } from "../central-fixtura";
 import { migrarV1 } from "@/lib/central/migrar-v1";
 import { tokenCentralDe } from "@/lib/central/sesion-central";
-import * as sesion from "@/app/api/sesion/route";
 import * as migrar from "@/app/api/central/migrar/route";
-import { nuevoId } from "@/lib/ulid";
 
 let db: Database.Database;
 let datos: string;
 let doble: DobleCentral;
 let v1: Ids;
 
-/** Base v1 de prueba: 1 marca, 2 cuentas, 3 publicaciones y 6 métricas, creada en modo local. */
-async function baseV1(): Promise<void> {
-  const r = await sesion.POST(peticion("POST", "/api/sesion", { cuerpo: { email: "dueno@ejemplo.com", contrasena: "contrasena-larga" } }));
-  expect(r.status).toBe(201);
-  void cookieDe(r);
-  v1 = {
-    marca_id: (db.prepare("SELECT id FROM marca").get() as { id: string }).id,
-    persona_id: (db.prepare("SELECT id FROM persona").get() as { id: string }).id,
-  };
-  const cuentas = [crearCuenta(db, v1, "uno"), crearCuenta(db, v1, "dos")];
-  for (let i = 0; i < 3; i++) {
-    const { version } = crearVersion(db, datos, v1);
-    const pub = nuevoId();
-    const cuando = new Date(Date.now() - (i + 1) * 86400_000).toISOString();
-    db.prepare("INSERT INTO publicacion (id, marca_id, persona_id, version_id, cuenta_social_id, tipo, estado, zernio_post_id, publicada_en, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?, 'publicada', ?, ?, ?, ?)").run(
-      pub, v1.marca_id, v1.persona_id, version, cuentas[i % 2], i === 2 ? "normal" : "trial", `zp-${i}`, cuando, cuando, cuando,
-    );
-    for (let j = 0; j < 2; j++) {
-      db.prepare("INSERT INTO metrica (id, marca_id, persona_id, publicacion_id, leida_en, vistas, likes, comentarios, compartidos, guardados, retencion, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?, 1, 0, NULL, NULL, NULL, ?, ?)").run(
-        nuevoId(), v1.marca_id, v1.persona_id, pub, cuando, 100 * (j + 1), cuando, cuando,
-      );
-    }
-  }
-}
-
 beforeEach(async () => {
   ({ db, datos } = prepararApp());
-  await baseV1();
+  v1 = await crearBaseV1(db, datos);
   activarModoCentral();
   doble = new DobleCentral().instalar();
   doble.usuario(FERNANDO);

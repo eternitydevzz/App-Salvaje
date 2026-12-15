@@ -21,6 +21,7 @@ import { registrarActividad } from "@/lib/registro";
 import { bloqueado, anotarFallo, anotarAcierto, respuestaDemasiadosIntentos } from "@/lib/intentos";
 import { modoCentral, hayCentral } from "@/lib/central/config";
 import { entrarCentral, salirCentral, personaPublicaCentral } from "@/lib/central/sesion-central";
+import { clienteActivoDe } from "@/lib/central/clientes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,9 @@ export async function GET(req: Request): Promise<Response> {
     // Modo central (v2): la cuenta vive en Supabase; aquí no se crea ninguna.
     const token = tokenDe(req);
     const persona = token ? personaPublicaCentral(db, token) : null;
-    return ok({ modo: "central", hay_cuenta: true, sesion_abierta: !!persona, persona });
+    // Oleada 2 (Tarea 0): el rol en el cliente elegido, para que la barra lateral pinte menuDe(rol). null sin cliente elegido.
+    const rol = token && persona ? (clienteActivoDe(db, token)?.rol_activo ?? null) : null;
+    return ok({ modo: "central", hay_cuenta: true, sesion_abierta: !!persona, persona, rol });
   }
   const id = leerSesion(tokenDe(req));
   const persona = id ? personaPublica(db, id) : null;

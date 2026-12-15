@@ -14,6 +14,7 @@ import { AvisoFallo } from "./Estados";
 import { Esqueleto } from "./Logs";
 import { useCarga } from "./useCarga";
 import { useIdioma } from "./Idioma";
+import { AjustesGlobales } from "./AjustesGlobales";
 
 /** Etiqueta de campo como `label.et` de la maqueta (12 px, seminegrita, texto-2). */
 const ET = "text-[12px] font-semibold text-[var(--texto-2)]";
@@ -170,6 +171,8 @@ export function GAjustes() {
       <div className="grid items-start gap-4 min-[1100px]:grid-cols-2">
         <Conexiones />
         <Preferencias />
+        {/* F5b (v2): «Ajustes globales», solo el superadmin en modo central; si no, no pinta nada. */}
+        <AjustesGlobales />
       </div>
     </section>
   );

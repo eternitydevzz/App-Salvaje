@@ -2,6 +2,7 @@
 import type { Resultado } from "./llamar";
 import type { TrabajoVisto } from "./seguir-trabajo";
 import { TEXTOS, type ClaveTexto, type IdiomaInterfaz } from "@/i18n/textos";
+import { localDe } from "./formato-graficos";
 
 export const MAX_TITULO = 120;
 
@@ -14,11 +15,13 @@ export function usuarioValido(texto: string): boolean {
   return /^[a-z0-9._]{1,30}$/.test(normalizarUsuario(texto));
 }
 
-/** 2.5 → «2,5×»; sin dato → «—». Sin depender del idioma del navegador. */
+const vecesEs = new Intl.NumberFormat(localDe("es"), { maximumFractionDigits: 2, useGrouping: "always" } as Intl.NumberFormatOptions);
+const vecesEn = new Intl.NumberFormat(localDe("en"), { maximumFractionDigits: 2, useGrouping: "always" } as Intl.NumberFormatOptions);
+
+/** 2.5 → «2,5×», 1234 → «1.234×» (miles como `numero()`); sin dato o no finito → «—». Sin depender del idioma del navegador. */
 export function vecesSobreMedia(n: number | null, idioma: "es" | "en"): string {
-  if (n === null || Number.isNaN(n)) return "—";
-  const t = (Math.round(n * 100) / 100).toString();
-  return `${idioma === "es" ? t.replace(".", ",") : t}×`;
+  if (n === null || !Number.isFinite(n)) return "—";
+  return `${(idioma === "es" ? vecesEs : vecesEn).format(n)}×`;
 }
 
 export function superaMedia(n: number | null): boolean {

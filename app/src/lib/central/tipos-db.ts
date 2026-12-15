@@ -268,6 +268,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"pago_mes": {
+                  Row: {
+                    "cerrado_en": string | null,"cliente_id": string,"clipper_id": string,"creado_en": string,"eliminado_en": string | null,"estado": string,"id": string,"importe": number,"mes": string,"pagado_en": string | null,"publicaciones": number,"tarifa_por_mil": number,"vistas": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cerrado_en"?: string | null,"cliente_id": string,"clipper_id": string,"creado_en"?: string,"eliminado_en"?: string | null,"estado"?: string,"id"?: string,"importe"?: number,"mes": string,"pagado_en"?: string | null,"publicaciones"?: number,"tarifa_por_mil": number,"vistas"?: number
+                  }
+                  Update: {
+                    "cerrado_en"?: string | null,"cliente_id"?: string,"clipper_id"?: string,"creado_en"?: string,"eliminado_en"?: string | null,"estado"?: string,"id"?: string,"importe"?: number,"mes"?: string,"pagado_en"?: string | null,"publicaciones"?: number,"tarifa_por_mil"?: number,"vistas"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pago_mes_cliente_id_fkey"
+      columns: ["cliente_id"]
+isOneToOne: false
+      referencedRelation: "cliente"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "pago_mes_clipper_id_fkey"
+      columns: ["clipper_id"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"persona": {
                   Row: {
                     "carpeta_drive": string | null,"creado_en": string,"eliminado_en": string | null,"email": string,"es_superadmin": boolean,"estado": string,"id": string,"nombre": string
@@ -349,6 +375,12 @@ isOneToOne: false
             "aprobar_solicitud":
 { Args: { "cliente": string,"rol": string,"solicitud": string }; Returns: undefined
                            },
+"calcular_pagos":
+{ Args: { "mes": string }; Returns: undefined
+                           },
+"cerrar_mes":
+{ Args: { "mes": string }; Returns: undefined
+                           },
 "comprobar_rol_dado":
 { Args: { "cliente": string,"rol": string }; Returns: undefined
                            },
@@ -367,14 +399,33 @@ isOneToOne: false
 "leer_clave_zernio":
 { Args: { "persona": string }; Returns: string
                            },
+"llama_servicio":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"marcar_pagado":
+{ Args: { "pago": string }; Returns: undefined
+                           },
+"metas_hoy":
+{ Args: { "persona": string,"zona"?: string }; Returns: {
+              "clips": number,"meta_clips": number,"meta_trials": number,"trials": number
+            }[]
+                           },
 "nuevo_ulid":
 { Args: Record<PropertyKey, never>; Returns: string
+                           },
+"primer_dia":
+{ Args: { "mes": string }; Returns: string
                            },
 "puede_dar_rol":
 { Args: { "cliente": string,"rol": string }; Returns: boolean
                            },
 "responsable_para":
 { Args: { "cliente": string,"rol": string }; Returns: string
+                           },
+"resumen_clippers":
+{ Args: { "cliente": string,"desde": string,"hasta": string }; Returns: {
+              "clips": number,"cuentas": number,"en_prueba": boolean,"nombre": string,"persona_id": string,"trials": number,"vistas": number
+            }[]
                            },
 "rol_en":
 { Args: { "cliente": string }; Returns: string

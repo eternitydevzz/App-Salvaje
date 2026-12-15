@@ -1,4 +1,18 @@
 // Textos de la interfaz (FR-009). Toda clave existe en los dos idiomas: lo comprueba pruebas/lib/textos.test.ts.
+// v2 (oleada 2): un archivo de textos por fase, para que los agentes no se pisen aquí.
+import { es as es_comun, en as en_comun } from "./v2/comun";
+import { es as es_f2, en as en_f2 } from "./v2/f2";
+import { es as es_f3a, en as en_f3a } from "./v2/f3a";
+import { es as es_f3b, en as en_f3b } from "./v2/f3b";
+import { es as es_f4a, en as en_f4a } from "./v2/f4a";
+import { es as es_f4b, en as en_f4b } from "./v2/f4b";
+import { es as es_f5a, en as en_f5a } from "./v2/f5a";
+import { es as es_f5b, en as en_f5b } from "./v2/f5b";
+import { es as es_f6, en as en_f6 } from "./v2/f6";
+import { es as es_f7, en as en_f7 } from "./v2/f7";
+import { es as es_f8, en as en_f8 } from "./v2/f8";
+import { es as es_f1b, en as en_f1b } from "./v2/f1b";
+import { es as es_f9, en as en_f9 } from "./v2/f9";
 export type IdiomaInterfaz = "es" | "en";
 
 const es = {
@@ -1796,6 +1810,19 @@ const es = {
   "car.err.sin_confirmacion": "Falta confirmar el gasto. Vuelve a ver lo que gasta y confírmalo.",
   "car.mas_casillas": "Más casillas ({n})",
   "car.ficha_solo_lectura": "Ahora la ficha solo se puede leer: el carrusel está cerrado o hay un trabajo en marcha.",
+  ...es_comun,
+  ...es_f2,
+  ...es_f3a,
+  ...es_f3b,
+  ...es_f4a,
+  ...es_f4b,
+  ...es_f5a,
+  ...es_f5b,
+  ...es_f6,
+  ...es_f7,
+  ...es_f8,
+  ...es_f1b,
+  ...es_f9,
 };
 
 type Claves = keyof typeof es;
@@ -3591,6 +3618,19 @@ const en: Record<Claves, string> = {
   "car.err.sin_confirmacion": "The spending was not confirmed. See what it costs again and confirm it.",
   "car.mas_casillas": "More fields ({n})",
   "car.ficha_solo_lectura": "The sheet is read-only now: the carousel is closed or a job is running.",
+  ...en_comun,
+  ...en_f2,
+  ...en_f3a,
+  ...en_f3b,
+  ...en_f4a,
+  ...en_f4b,
+  ...en_f5a,
+  ...en_f5b,
+  ...en_f6,
+  ...en_f7,
+  ...en_f8,
+  ...en_f1b,
+  ...en_f9,
 };
 
 export type ClaveTexto = Claves;

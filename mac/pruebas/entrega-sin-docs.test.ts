@@ -64,6 +64,8 @@ function repoDelEquipo() {
   escribir(raiz, 'specs/001/plan.md', 'plan interno\n');
   escribir(raiz, '.specify/memory/constitution.md', 'constitución\n');
   escribir(raiz, '.claude/skills/x/SKILL.md', 'skill interna\n');
+  // Preparación del repo público: lleva los nombres reales de los clientes, así que tampoco va.
+  escribir(raiz, 'mac/publico/anonimizar.py', 'nombres reales\n');
   git(raiz, 'add', '-A');
   git(raiz, 'commit', '-qm', 'docs internos');
 }
@@ -113,7 +115,7 @@ describe('mac/empaquetar.sh · sin docs/ interno (A8)', () => {
     expect(readFileSync(path.join(cliente, 'app', 'src', 'pantalla.ts'), 'utf8')).toBe('export const v = 1;\n');
     const rutas = rutasEnLaHistoria(cliente);
     expect([...rutas].filter((f) => f.startsWith('docs/')).sort()).toEqual(['docs/INSTALAR.md', 'docs/PRUEBA-VOICEOVER.md']);
-    for (const interna of ['specs', '.specify', '.claude']) {
+    for (const interna of ['specs', '.specify', '.claude', 'mac/publico']) {
       expect(existsSync(path.join(cliente, interna)), `${interna}/ va en el .zip`).toBe(false);
       expect([...rutas].filter((f) => f.startsWith(`${interna}/`)), `${interna}/ en la historia del .zip`).toEqual([]);
     }
@@ -138,7 +140,7 @@ describe('mac/empaquetar.sh · sin docs/ interno (A8)', () => {
     expect(git(desdeBundle, 'ls-remote', '--heads', bundle)).toMatch(/\trefs\/heads\/main$/);
     const rutas = [...rutasEnLaHistoria(desdeBundle)];
     expect(rutas.filter((f) => f.startsWith('docs/')).sort()).toEqual(['docs/INSTALAR.md', 'docs/PRUEBA-VOICEOVER.md']);
-    expect(rutas.filter((f) => /^(specs|\.specify|\.claude)\//.test(f)), 'herramientas internas en la historia del .bundle').toEqual([]);
+    expect(rutas.filter((f) => /^(specs|\.specify|\.claude|mac\/publico)\//.test(f)), 'herramientas internas en la historia del .bundle').toEqual([]);
   });
 
   it('la entrega siguiente es avance rápido: actualizar.sh del cliente la aplica con el .bundle', () => {

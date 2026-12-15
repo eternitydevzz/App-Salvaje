@@ -3,6 +3,7 @@ import "./globals.css";
 import { ProveedorIdioma } from "@/componentes/Idioma";
 import { AvisoSinRed } from "@/componentes/Conexion";
 import { Cabecera } from "@/componentes/Cabecera";
+import { AvisoMeta } from "@/componentes/AvisoMeta";
 import { SCRIPT_TEMA } from "@/lib/tema";
 
 // Sin `title`: lo pinta la Cabecera para cada pantalla (opción d); con él, Next lo pisaría con «Maestria Clips» al hidratar.
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {children}
             </main>
           </Cabecera>
+          <AvisoMeta />
         </ProveedorIdioma>
       </body>
     </html>

@@ -1,0 +1,61 @@
+// Tarea 0 (oleada 2): en modo central la barra lateral pinta menuDe(rol); en modo local, la de la v1 (NAVEGACION).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ProveedorIdioma } from "@/componentes/Idioma";
+import { CabeceraVista, cargarEstadoCabecera, type EstadoCabecera } from "@/componentes/Cabecera";
+import { enlacesDe, menuDe } from "@/componentes/navegacion-v2";
+import { NAVEGACION } from "@/componentes/navegacion";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const hrefs = (html: string) => [...html.matchAll(/<a[^>]* href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
+/** Solo los enlaces del menú (<nav>), en orden. */
+const delMenu = (html: string) => hrefs(html.slice(html.indexOf("<nav"), html.indexOf("</nav>")));
+const pintar = (estado: EstadoCabecera, ruta = "/") => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  return renderToStaticMarkup(createElement(ProveedorIdioma, null, createElement(CabeceraVista, { ruta, estado }, createElement("p", null, "C"))));
+};
+
+describe("cargarEstadoCabecera en modo central", () => {
+  it("lee el rol de GET /api/sesion", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const cuerpo =
+          url === "/api/sesion" ? { modo: "central", hay_cuenta: true, sesion_abierta: true, persona: { id: "P", email: "m@x.test" }, rol: "clipper" } : { nombre: "Hugo", errores: [] };
+        return new Response(JSON.stringify(cuerpo), { status: 200 });
+      }),
+    );
+    expect((await cargarEstadoCabecera()).rol).toBe("clipper");
+  });
+
+  it("un rol desconocido no se cuela", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ modo: "central", hay_cuenta: true, sesion_abierta: true, persona: null, rol: "jefe" }), { status: 200 })));
+    expect((await cargarEstadoCabecera()).rol).toBeUndefined();
+  });
+});
+
+describe("barra lateral por rol", () => {
+  const base = { sesion: true, nombre: "Hugo", email: "m@x.test", errores: 0 };
+
+  it("con rol: exactamente los enlaces de menuDe(rol), sin los de la v1 que no tocan", () => {
+    for (const rol of ["usuario", "clipper", "superadmin", "admin_clippers"] as const) {
+      expect(delMenu(pintar({ ...base, rol }))).toEqual(enlacesDe(menuDe(rol)).map((e) => e.href));
+    }
+    const html = pintar({ ...base, rol: "clipper" });
+    expect(html).toContain("Hoy");
+    expect(html).toContain("Lo mío");
+    expect(html).not.toContain('href="/clientes"');
+  });
+
+  it("sin rol (modo local): la barra de la v1", () => {
+    expect(delMenu(pintar(base))).toEqual(NAVEGACION.map((e) => e.href));
+  });
+
+  it("el título de la pantalla sale del menú del rol (p. ej. /trials → «Trial Reels»)", () => {
+    expect(pintar({ ...base, rol: "director" }, "/trials")).toContain("Trial Reels · Maestria Clips");
+  });
+});

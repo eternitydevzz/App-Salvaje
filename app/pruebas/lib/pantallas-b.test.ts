@@ -12,6 +12,14 @@ describe("lógica de las pantallas B", () => {
     expect(vecesSobreMedia(2.5, "es")).toBe("2,5×");
     expect(vecesSobreMedia(2.5, "en")).toBe("2.5×");
     expect(vecesSobreMedia(null, "es")).toBe("—");
+  });
+  it("veces sobre la media: miles agrupados como numero() y nunca «Infinity»", () => {
+    expect(vecesSobreMedia(1234, "es")).toBe("1.234×");
+    expect(vecesSobreMedia(1234, "en")).toBe("1,234×");
+    expect(vecesSobreMedia(1234.567, "es")).toBe("1.234,57×");
+    expect(vecesSobreMedia(12.3456, "en")).toBe("12.35×");
+    expect(vecesSobreMedia(3, "es")).toBe("3×");
+    expect(vecesSobreMedia(Infinity, "es")).toBe("—");
     expect(superaMedia(1.01)).toBe(true);
     expect(superaMedia(1)).toBe(false);
     expect(superaMedia(null)).toBe(false);

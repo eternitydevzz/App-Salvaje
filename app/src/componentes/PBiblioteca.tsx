@@ -87,7 +87,7 @@ export function EsqueletoFilas({ filas = 3 }: { filas?: number }) {
 
 /** Número de cada paso (pieza «paso» de la maqueta) con contraste AA en claro y oscuro: azul sobre azul suave
  *  (el blanco sobre el verde de la maqueta no llega a 4,5:1 con letra de 11 px). Con «!»: `.paso i` no va en una capa. */
-export const NUMERO_PASO = "!bg-[var(--primario-suave)] !text-[var(--primario)] [.dark_&]:!text-[#a9c1ff]";
+export const NUMERO_PASO = "!bg-[var(--primario-suave)] !text-[var(--primario)] [.dark_&]:!text-[#F5B544]";
 
 /** Pasos de una estructura como la lista «pasos» de la maqueta. */
 export function PasosEstructura({ pasos }: { pasos: { tipo: string; resumen: string }[] }) {
@@ -221,7 +221,7 @@ function DetalleEstructura(props: { e: EstructuraGuardada; guiones: GuionGuardad
 
 /** Botón del árbol de la biblioteca (pieza «arbol» de la maqueta, que no está en globals.css). */
 const BOTON_ARBOL =
-  "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] text-[var(--texto-2)] transition-colors hover:bg-[rgb(43_89_209/.07)] aria-pressed:bg-[var(--primario-suave)] aria-pressed:font-semibold aria-pressed:text-[var(--primario)] [.dark_&]:aria-pressed:text-[#a9c1ff]";
+  "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] text-[var(--texto-2)] transition-colors hover:bg-[rgb(138_90_0/.07)] aria-pressed:bg-[var(--primario-suave)] aria-pressed:font-semibold aria-pressed:text-[var(--primario)] [.dark_&]:aria-pressed:text-[#F5B544]";
 
 export function PBiblioteca() {
   const { t } = useIdioma();

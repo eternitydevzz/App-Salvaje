@@ -18,7 +18,7 @@ import { ROLES, type Rol } from "@/lib/central/tipos";
 
 /** Aviso de Mi marca a la cabecera para que vuelva a pedir el logo al subirlo o quitarlo (regla 23) y el nombre al guardarlo (FR-006). */
 export const EVENTO_LOGO = "mclips:logo";
-const LOGO_MAESTRIA = "/maestria-m.png";
+const LOGO_MAESTRIA = "/salvaje-casco.png";
 /** Aviso del onboarding a la cabecera al entrar o recuperar el acceso: vuelve a leer la sesión y el nombre sin cambiar de pantalla. */
 export const EVENTO_SESION = "mclips:sesion";
 /** H21 (FR-038): aviso de Logs al marcar un error como arreglado, para que el contador de «Errores» baje sin cambiar de pantalla. */
@@ -71,7 +71,7 @@ function LogoMarca({ ruta }: { ruta: string }) {
 export function LogoMaestria({ className = "", etiqueta }: { className?: string; etiqueta?: string }) {
   return (
     <span className={`logo-maestria ${className}`}>
-      <img src={LOGO_MAESTRIA} alt={etiqueta ?? ""} width={255} height={185} />
+      <img src={LOGO_MAESTRIA} alt={etiqueta ?? ""} width={86} height={96} />
     </span>
   );
 }

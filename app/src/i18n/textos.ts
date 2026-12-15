@@ -16,7 +16,7 @@ import { es as es_f9, en as en_f9 } from "./v2/f9";
 export type IdiomaInterfaz = "es" | "en";
 
 const es = {
-  "app.nombre": "Maestria Clips",
+  "app.nombre": "SALVAJE",
   "app.idioma": "Idioma",
   "app.cargando": "Cargando…",
   "app.reintentar": "Reintentar",
@@ -591,7 +591,7 @@ const es = {
   "g.sis_actualizar_sub": "Actualizar conserva tus datos y tus claves.",
   "g.sis_actualizar": "Actualizar",
   "g.sis_actualizando": "Comprobando…",
-  "g.sis_actualizar_instruccion": "Actualizar desde la app todavía no está disponible. Cierra la app y, en la carpeta mac de Maestria Clips, haz doble clic en «Actualizar Maestria Clips.command» (si te han enviado un archivo .bundle, déjalo antes en esa carpeta): conserva tus datos y tus claves.",
+  "g.sis_actualizar_instruccion": "Actualizar desde la app todavía no está disponible. Cierra la app y, en la carpeta mac de SALVAJE, haz doble clic en «Actualizar Maestria Clips.command» (si te han enviado un archivo .bundle, déjalo antes en esa carpeta): conserva tus datos y tus claves.",
   "g.sis_actualizar_hecho": "Actualización hecha.",
   "g.sis_actualizar_fallo": "No se pudo comprobar la actualización. Vuelve a intentarlo.",
   "g.sis_disco": "Espacio en disco",
@@ -692,7 +692,7 @@ const es = {
   // ── Fin zona P ──
   // ── Fin de las zonas B y C ──
 
-  "onb.titulo": "Bienvenida a Maestria Clips",
+  "onb.titulo": "Bienvenida a SALVAJE",
   "onb.sub": "Unos pocos pasos y estás dentro. Solo hace falta conectar Claude; lo demás puede esperar.",
   "onb.paso_cuenta": "Tu cuenta",
   "onb.paso_clave": "Clave de recuperación",
@@ -1326,10 +1326,10 @@ const es = {
   "trab_err.marca_incompleta": "Al kit de marca del carrusel le falta algo (handle, ángulo, ropa, fotos o referencia de estilo).",
   "trab_err.orden_dudoso": "No se pudo comprobar que los slides de Codex estén en orden: revísalos antes de seguir.",
   "trab_err.opciones_invalidas": "Las opciones del recorte no son válidas. Revísalas y vuelve a intentarlo.",
-  "trab_err.python_falta": "Falta Python, que la app necesita para trabajar con los vídeos. Vuelve a ejecutar el instalador de Maestria Clips.",
-  "trab_err.motor_no_arranca": "No se pudo poner en marcha una parte de la app que trabaja con los vídeos. Reinicia Maestria Clips; si se repite, vuelve a ejecutar el instalador.",
-  "trab_err.motor_colgado": "El trabajo tardó demasiado y se canceló. Prueba con un vídeo más corto o vuelve a intentarlo; si se repite, reinicia Maestria Clips.",
-  "trab_err.motor_desconocido": "Esta versión de la app no sabe hacer este trabajo. Actualiza Maestria Clips o vuelve a ejecutar el instalador.",
+  "trab_err.python_falta": "Falta Python, que la app necesita para trabajar con los vídeos. Vuelve a ejecutar el instalador de SALVAJE.",
+  "trab_err.motor_no_arranca": "No se pudo poner en marcha una parte de la app que trabaja con los vídeos. Reinicia SALVAJE; si se repite, vuelve a ejecutar el instalador.",
+  "trab_err.motor_colgado": "El trabajo tardó demasiado y se canceló. Prueba con un vídeo más corto o vuelve a intentarlo; si se repite, reinicia SALVAJE.",
+  "trab_err.motor_desconocido": "Esta versión de la app no sabe hacer este trabajo. Actualiza SALVAJE o vuelve a ejecutar el instalador.",
   "trab_err.archivo_grande": "El vídeo pesa más de 5 GB: tardará bastante y ocupará mucho. Si quieres guardarlo igualmente, vuelve a intentarlo aceptando el tamaño.",
   "trab_err.resultado_invalido": "El motor no devolvió lo que se esperaba. Vuelve a intentarlo; si se repite, revisa los Logs.",
   "trab_err.video_ilegible": "No se pudo leer el vídeo. Prueba con otro archivo o expórtalo de nuevo.",
@@ -1846,7 +1846,7 @@ const es = {
 type Claves = keyof typeof es;
 
 const en: Record<Claves, string> = {
-  "app.nombre": "Maestria Clips",
+  "app.nombre": "SALVAJE",
   "app.idioma": "Language",
   "app.cargando": "Loading…",
   "app.reintentar": "Try again",
@@ -2419,7 +2419,7 @@ const en: Record<Claves, string> = {
   "g.sis_actualizar_sub": "Updating keeps your data and your keys.",
   "g.sis_actualizar": "Update",
   "g.sis_actualizando": "Checking…",
-  "g.sis_actualizar_instruccion": "Updating from the app is not available yet. Close the app and, in the Maestria Clips mac folder, double-click “Actualizar Maestria Clips.command” (if you were sent a .bundle file, put it in that folder first): it keeps your data and your keys.",
+  "g.sis_actualizar_instruccion": "Updating from the app is not available yet. Close the app and, in the SALVAJE mac folder, double-click “Actualizar Maestria Clips.command” (if you were sent a .bundle file, put it in that folder first): it keeps your data and your keys.",
   "g.sis_actualizar_hecho": "Update done.",
   "g.sis_actualizar_fallo": "Could not check for the update. Try again.",
   "g.sis_disco": "Disk space",
@@ -2520,7 +2520,7 @@ const en: Record<Claves, string> = {
   // ── Fin zona P ──
   // ── Fin de las zonas B y C ──
 
-  "onb.titulo": "Welcome to Maestria Clips",
+  "onb.titulo": "Welcome to SALVAJE",
   "onb.sub": "A few steps and you're in. Only Claude is required; everything else can wait.",
   "onb.paso_cuenta": "Your account",
   "onb.paso_clave": "Recovery key",
@@ -3153,10 +3153,10 @@ const en: Record<Claves, string> = {
   "trab_err.marca_incompleta": "The carousel brand kit is missing something (handle, angle, outfit, photos or style reference).",
   "trab_err.orden_dudoso": "Could not check that Codex's slides are in order: review them before going on.",
   "trab_err.opciones_invalidas": "The trimming options aren't valid. Check them and try again.",
-  "trab_err.python_falta": "Python is missing, and the app needs it to work with videos. Run the Maestria Clips installer again.",
-  "trab_err.motor_no_arranca": "A part of the app that works with videos couldn't start. Restart Maestria Clips; if it happens again, run the installer again.",
-  "trab_err.motor_colgado": "The job took too long and was cancelled. Try a shorter video or try again; if it happens again, restart Maestria Clips.",
-  "trab_err.motor_desconocido": "This version of the app can't do this job. Update Maestria Clips or run the installer again.",
+  "trab_err.python_falta": "Python is missing, and the app needs it to work with videos. Run the SALVAJE installer again.",
+  "trab_err.motor_no_arranca": "A part of the app that works with videos couldn't start. Restart SALVAJE; if it happens again, run the installer again.",
+  "trab_err.motor_colgado": "The job took too long and was cancelled. Try a shorter video or try again; if it happens again, restart SALVAJE.",
+  "trab_err.motor_desconocido": "This version of the app can't do this job. Update SALVAJE or run the installer again.",
   "trab_err.archivo_grande": "The video is over 5 GB: it will take a while and use a lot of space. If you want to keep it anyway, try again and accept the size.",
   "trab_err.resultado_invalido": "The engine didn't return what was expected. Try again; if it happens again, check the Logs.",
   "trab_err.video_ilegible": "The video could not be read. Try another file or export it again.",

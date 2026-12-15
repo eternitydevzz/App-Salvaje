@@ -257,7 +257,7 @@ function VentanaDescripcion({ version, formato, alCerrar }: { version: VersionV2
             <b className="[overflow-wrap:anywhere]">{version.gancho ?? "—"}</b>
             <p className="sub mb-1.5 mt-3.5">{t("v2.desc_texto")}</p>
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{d?.texto ?? "—"}</p>
-            {d?.hashtags && <p className="mt-2 font-medium text-[var(--primario)] [overflow-wrap:anywhere] [.dark_&]:text-[#a9c1ff]">{d.hashtags}</p>}
+            {d?.hashtags && <p className="mt-2 font-medium text-[var(--primario)] [overflow-wrap:anywhere] [.dark_&]:text-[#F5B544]">{d.hashtags}</p>}
           </>
         ) : (
           <p className="aviso-caja info mt-3">{t("v2.sin_desc")}</p>

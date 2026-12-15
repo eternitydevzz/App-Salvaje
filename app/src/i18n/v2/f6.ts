@@ -2,7 +2,7 @@
 // F6: pantalla «Claude CLI y MCP» (claves mc_live_ del central con permisos y caducidad; solo superadmin).
 export const es = {
   "v2.f6.solo_superadmin": "Solo superadmin",
-  "v2.f6.titulo": "Conecta Claude con Maestria Clips",
+  "v2.f6.titulo": "Conecta Claude con SALVAJE",
   "v2.f6.sub": "Crea una clave y úsala desde la terminal (CLI) o como conector MCP en Claude. Cada clave tiene sus permisos, caduca y queda en los logs.",
   "v2.f6.crear": "Crear clave",
   "v2.f6.nueva": "Nueva clave",
@@ -51,7 +51,7 @@ export const es = {
 
 export const en: typeof es = {
   "v2.f6.solo_superadmin": "Superadmin only",
-  "v2.f6.titulo": "Connect Claude to Maestria Clips",
+  "v2.f6.titulo": "Connect Claude to SALVAJE",
   "v2.f6.sub": "Create a key and use it from the terminal (CLI) or as an MCP connector in Claude. Each key has its own permissions, expires and is recorded in the logs.",
   "v2.f6.crear": "Create key",
   "v2.f6.nueva": "New key",

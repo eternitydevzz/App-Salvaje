@@ -42,7 +42,7 @@ export function cuerpoLeccion(f: FormLeccion) {
   };
 }
 
-const BOTON_LECCION = "flex w-full items-center gap-[9px] rounded-[10px] px-[10px] py-2 text-left text-[13.5px] text-[var(--texto-2)] hover:bg-[rgb(43_89_209/.07)]";
+const BOTON_LECCION = "flex w-full items-center gap-[9px] rounded-[10px] px-[10px] py-2 text-left text-[13.5px] text-[var(--texto-2)] hover:bg-[rgb(138_90_0/.07)]";
 const BOTON_LECCION_ON = "!bg-[var(--primario-suave)] !text-[var(--primario)] font-semibold";
 
 function Video({ leccion }: { leccion: Leccion }) {
@@ -65,7 +65,7 @@ function Video({ leccion }: { leccion: Leccion }) {
     );
   }
   return (
-    <div className={`${marco} grid place-items-center text-white`} style={{ background: "linear-gradient(135deg,#0d1b46,#2b59d1)" }}>
+    <div className={`${marco} grid place-items-center text-white`} style={{ background: "linear-gradient(135deg,#081224,#2F4F85)" }}>
       <div className="text-center">
         <CirclePlay aria-hidden="true" className="mx-auto" />
         {leccion.video_url ? (

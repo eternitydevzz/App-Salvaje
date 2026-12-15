@@ -67,7 +67,7 @@ function FilaBruto({ b, alPedir, claveClips }: { b: Bruto; alPedir: (tipo: "tran
   return (
     <li className={FILA}>
       <div className="flex items-start gap-3">
-        <span aria-hidden="true" className="grid size-[38px] flex-none place-items-center rounded-xl bg-[var(--primario-suave)] text-[var(--primario)] [.dark_&]:text-[#a9c1ff]"><FileVideo /></span>
+        <span aria-hidden="true" className="grid size-[38px] flex-none place-items-center rounded-xl bg-[var(--primario-suave)] text-[var(--primario)] [.dark_&]:text-[#F5B544]"><FileVideo /></span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="chip gris">{t(`b.vid.origen_${b.origen}`)}</span>
@@ -174,7 +174,7 @@ function FilaCompetencia({ v, bruto, alTranscribir }: { v: VideoComp; bruto: { i
     <li className={FILA}>
       <div className="flex items-center gap-2.5">
         <span className="red ig" aria-hidden="true">IG</span>
-        <a className="min-w-0 font-medium text-[var(--primario)] underline underline-offset-2 [overflow-wrap:anywhere] [.dark_&]:text-[#a9c1ff]" href={v.url} target="_blank" rel="noopener noreferrer">{v.url}</a>
+        <a className="min-w-0 font-medium text-[var(--primario)] underline underline-offset-2 [overflow-wrap:anywhere] [.dark_&]:text-[#F5B544]" href={v.url} target="_blank" rel="noopener noreferrer">{v.url}</a>
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <span className={`chip ${transcrito ? "ok" : "aviso"}`}>{transcrito ? t("b.vid.transcrito") : t("b.vid.sin_transcribir")}</span>
@@ -236,7 +236,7 @@ export function ListaBrutosCliente({ brutos, bajando, alDescargar }: { brutos: B
         return (
           <li key={b.id} className={FILA}>
             <div className="flex flex-wrap items-center gap-3">
-              <span aria-hidden="true" className="grid size-[38px] flex-none place-items-center rounded-xl bg-[var(--primario-suave)] text-[var(--primario)] [.dark_&]:text-[#a9c1ff]"><Link2 /></span>
+              <span aria-hidden="true" className="grid size-[38px] flex-none place-items-center rounded-xl bg-[var(--primario-suave)] text-[var(--primario)] [.dark_&]:text-[#F5B544]"><Link2 /></span>
               <div className="min-w-0 flex-1">
                 <p className="font-medium [overflow-wrap:anywhere]">{b.titulo ?? b.url}</p>
                 <p className="sub [overflow-wrap:anywhere]">

@@ -23,7 +23,7 @@ function usePrefiereMenosMovimiento(): boolean {
 // Botón de borde para fondo oscuro (el «btn-borde» de la app es claro en modo claro y no se leería).
 const BORDE = "btn border border-white/30 bg-white/10 text-white hover:bg-white/20";
 // F3 · Fondo: el azul marino de la maqueta (cabecera y modo oscuro), casi negro para leer de lejos; el texto blanco pasa de 15:1.
-const FONDO = "bg-[#060a18] bg-[radial-gradient(800px_500px_at_15%_0%,rgb(43_89_209/.28),transparent_65%)]";
+const FONDO = "bg-[#060a18] bg-[radial-gradient(800px_500px_at_15%_0%,rgb(138_90_0/.28),transparent_65%)]";
 
 export function PTeleprompter({ texto, alCerrar, alSubirBruto }: { texto: string; alCerrar: () => void; alSubirBruto: () => void }) {
   const { t } = useIdioma();

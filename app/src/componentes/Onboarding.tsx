@@ -101,7 +101,7 @@ export function PasoListo() {
   );
 }
 /** Acción secundaria como el enlace «Pide acceso» de la maqueta (en oscuro, un azul más claro para el contraste AA). */
-const ENLACE = "rounded-md font-semibold text-[var(--primario)] underline underline-offset-2 hover:decoration-2 [.dark_&]:text-[#a9c1ff] disabled:opacity-50";
+const ENLACE = "rounded-md font-semibold text-[var(--primario)] underline underline-offset-2 hover:decoration-2 [.dark_&]:text-[#F5B544] disabled:opacity-50";
 
 /** Cada grupo de 4 va entero (whitespace-nowrap): a 375 px la clave salta de línea entre grupos, nunca dentro de uno. */
 export function ClaveRecuperacion({ clave }: { clave: string }) {
@@ -136,7 +136,7 @@ export function ClaveRecuperacion({ clave }: { clave: string }) {
   );
 }
 
-function FormCuenta({ alEntrar, alOlvidar }: { alEntrar: (creada: boolean, clave?: string) => void; alOlvidar: () => void }) {
+export function FormCuenta({ alEntrar, alOlvidar }: { alEntrar: (creada: boolean, clave?: string) => void; alOlvidar: () => void }) {
   const { t } = useIdioma();
   const [email, setEmail] = useState("");
   const [contrasena, setContrasena] = useState("");
@@ -187,7 +187,7 @@ function FormCuenta({ alEntrar, alOlvidar }: { alEntrar: (creada: boolean, clave
   );
 }
 
-function FormRecuperar({ alVolver, alRecuperar }: { alVolver: () => void; alRecuperar: (clave: string) => void }) {
+export function FormRecuperar({ alVolver, alRecuperar }: { alVolver: () => void; alRecuperar: (clave: string) => void }) {
   const { t } = useIdioma();
   const [email, setEmail] = useState("");
   const [clave, setClave] = useState("");
@@ -408,7 +408,7 @@ export function ListaRequisitos({ nivel = "h3" }: { nivel?: "h2" | "h3" }) {
   );
 }
 
-function PasoConexiones({ alTerminar }: { alTerminar: () => void }) {
+export function PasoConexiones({ alTerminar }: { alTerminar: () => void }) {
   const { t } = useIdioma();
   const [lista, setLista] = useState<ConexionPublica[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -458,7 +458,7 @@ function PasoConexiones({ alTerminar }: { alTerminar: () => void }) {
 
 const SIN_CAMPOS: CamposUbicacion = { ciudad: "", estado: "", pais: "", codigo: "", latitud: "", longitud: "" };
 
-function PasoUbicacion({ alTerminar }: { alTerminar: () => void }) {
+export function PasoUbicacion({ alTerminar }: { alTerminar: () => void }) {
   const { t } = useIdioma();
   const [campos, setCampos] = useState<CamposUbicacion>(SIN_CAMPOS);
   const [enviando, setEnviando] = useState(false);

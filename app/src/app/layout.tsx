@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./onboarding-carrusel.css";
 import { ProveedorIdioma } from "@/componentes/Idioma";
 import { AvisoSinRed } from "@/componentes/Conexion";
 import { Cabecera } from "@/componentes/Cabecera";

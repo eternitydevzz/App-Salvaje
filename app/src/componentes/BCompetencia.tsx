@@ -228,7 +228,7 @@ export function BCompetencia() {
                   {ordenados.map((v) => (
                     <tr key={v.id}>
                       <td>
-                        <a className="inline-flex items-center gap-1.5 font-semibold text-[var(--primario)] underline underline-offset-2 [.dark_&]:text-[#a9c1ff]" href={v.url} target="_blank" rel="noopener noreferrer" aria-label={verDe(v)}>
+                        <a className="inline-flex items-center gap-1.5 font-semibold text-[var(--primario)] underline underline-offset-2 [.dark_&]:text-[#F5B544]" href={v.url} target="_blank" rel="noopener noreferrer" aria-label={verDe(v)}>
                           <ExternalLink className="i14" />{t("b.comp.ver")}
                         </a>
                         {chipsVideo(v, "ml-2")}

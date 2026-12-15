@@ -56,6 +56,6 @@ describe("barra lateral por rol", () => {
   });
 
   it("el título de la pantalla sale del menú del rol (p. ej. /trials → «Trial Reels»)", () => {
-    expect(pintar({ ...base, rol: "director" }, "/trials")).toContain("Trial Reels · Maestria Clips");
+    expect(pintar({ ...base, rol: "director" }, "/trials")).toContain("Trial Reels · SALVAJE");
   });
 });

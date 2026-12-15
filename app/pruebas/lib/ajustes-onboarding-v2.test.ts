@@ -58,7 +58,7 @@ describe("Ajustes → Repetir onboarding", () => {
     await act(async () => boton()!.click());
     await esperar();
     expect(pedidas).toContain("/api/central/formacion/onboarding");
-    expect(ventana()?.textContent).toContain("Bienvenido a Maestria Clips");
+    expect(ventana()?.textContent).toContain("Bienvenido a SALVAJE");
   });
 
   it("al cerrar la ventana se puede volver a abrir", async () => {

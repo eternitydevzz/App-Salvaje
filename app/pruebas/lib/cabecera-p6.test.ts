@@ -39,7 +39,7 @@ describe("cargarEstadoCabecera", () => {
     expect(pedidas).toEqual(expect.arrayContaining(["/api/sesion", "/api/marca", "/api/errores?estado=pendientes"]));
   });
 
-  it("si la marca o los errores fallan: sin nombre (cae a «Maestria Clips») y 0 errores", async () => {
+  it("si la marca o los errores fallan: sin nombre (cae a «SALVAJE») y 0 errores", async () => {
     fetchFalso({ "/api/sesion": { status: 200, cuerpo: { hay_cuenta: true, sesion_abierta: true, persona: { id: "P" } } } });
     expect(await cargarEstadoCabecera()).toEqual({ sesion: true, nombre: null, email: null, errores: 0 });
   });
@@ -58,9 +58,9 @@ describe("CabeceraVista", () => {
     );
   };
 
-  it("sin sesión: «Maestria Clips», el idioma y el tema; sin barra lateral, menús ni «Salir»", () => {
+  it("sin sesión: «SALVAJE», el idioma y el tema; sin barra lateral, menús ni «Salir»", () => {
     const html = pintar({ sesion: false, nombre: null });
-    expect(html).toContain("Maestria Clips");
+    expect(html).toContain("SALVAJE");
     expect(html).not.toContain("<nav");
     expect(html).not.toContain("<aside");
     expect(html).not.toContain("Salir");
@@ -87,14 +87,14 @@ describe("CabeceraVista", () => {
   });
 
   it("opción d: pinta el <title> de la pantalla (con y sin sesión), y el layout no fija otro que lo pise", async () => {
-    expect(pintar({ sesion: true, nombre: null }, "/publicar")).toContain("<title>Trial Reels · Maestria Clips</title>");
-    expect(pintar({ sesion: false, nombre: null }, "/bienvenida")).toContain("<title>Bienvenida · Maestria Clips</title>");
+    expect(pintar({ sesion: true, nombre: null }, "/publicar")).toContain("<title>Trial Reels · SALVAJE</title>");
+    expect(pintar({ sesion: false, nombre: null }, "/bienvenida")).toContain("<title>Bienvenida · SALVAJE</title>");
     const { metadata } = await import("@/app/layout");
-    expect(metadata.title, "con metadata.title, Next vuelve a poner «Maestria Clips» tras hidratar").toBeUndefined();
+    expect(metadata.title, "con metadata.title, Next vuelve a poner «SALVAJE» tras hidratar").toBeUndefined();
   });
 
-  it("con sesión pero sin nombre: «Maestria Clips»", () => {
-    expect(pintar({ sesion: true, nombre: null })).toContain("Maestria Clips");
+  it("con sesión pero sin nombre: «SALVAJE»", () => {
+    expect(pintar({ sesion: true, nombre: null })).toContain("SALVAJE");
   });
 
   it("F1: la ruta activa lleva aria-current y su nombre sale de título en la cabecera azul", () => {

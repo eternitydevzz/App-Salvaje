@@ -27,7 +27,8 @@ function bloques(texto: string): { cabecera: string; cuerpo: string }[] {
 describe("globals.css en capas", () => {
   it("fuera de @layer solo hay @import, @theme, tokens y @keyframes", () => {
     const sueltas = bloques(css).filter(({ cabecera, cuerpo }) => {
-      if (/^@(import|theme|keyframes|layer)\b/.test(cabecera)) return false;
+      // @font-face: la Montserrat de SALVAJE (no es una regla de estilo, no compite con las utilidades).
+      if (/^@(import|theme|keyframes|layer|font-face)\b/.test(cabecera)) return false;
       // Tokens: :root o .dark con solo variables (--x: …) y color-scheme.
       if (/^(:root|\.dark)$/.test(cabecera)) return !cuerpo.split(";").map((d) => d.trim()).filter(Boolean).every((d) => d.startsWith("--") || d.startsWith("color-scheme"));
       return true;

@@ -27,7 +27,7 @@ describe("FilaLogo", () => {
   it("con el de Maestria: sin botón y la frase junto al logo", () => {
     const html = pintar(null);
     expect(html).toContain("Usas el logo de Maestria.");
-    expect(html).toContain("/maestria-m.png");
+    expect(html).toContain("/salvaje-casco.png");
     expect(html).not.toContain("<button");
   });
 });

@@ -22,7 +22,7 @@ describe("F2 · la entrada", () => {
   it("el título se ve (no es solo para lectores de pantalla) y el logo mide 64 px con radio 18 px", () => {
     const h = pintar(createElement(Onboarding));
     const titulo = h.match(/<h1 class="([^"]*)">([^<]*)<\/h1>/);
-    expect(titulo?.[2]).toBe("Bienvenida a Maestria Clips");
+    expect(titulo?.[2]).toBe("Bienvenida a SALVAJE");
     expect(titulo?.[1]).not.toContain("sr-only");
     expect(titulo?.[1]).toContain("text-[23px]");
     expect(h).toMatch(/class="logo-maestria [^"]*h-16 w-16 !rounded-\[18px\]/);
@@ -47,9 +47,9 @@ describe("F2 · capa «Bienvenida» al entrar", () => {
     expect(h).toContain("Preparando tu espacio…");
   });
 
-  it("sin marca: «Maestria Clips»; al salir lleva la clase saliendo", () => {
+  it("sin marca: «SALVAJE»; al salir lleva la clase saliendo", () => {
     const h = pintar(createElement(CapaBienvenida, { marca: null, saliendo: true }));
-    expect(h).toContain("<b>Maestria Clips</b>");
+    expect(h).toContain("<b>SALVAJE</b>");
     expect(h).toMatch(/<div class="capa-bienvenida saliendo"/);
   });
 });

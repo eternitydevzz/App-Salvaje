@@ -76,7 +76,7 @@ describe("navegación principal", () => {
     expect(TEXTOS.es["nav.carruseles"]).toBe("Carruseles");
     expect(TEXTOS.en["nav.carruseles"]).toBe("Carousels");
     expect(enlaceActivo("/carruseles/01ABC", null)).toBe("/carruseles");
-    expect(tituloDocumento("/carruseles/01ABC", null, (k) => TEXTOS.es[k])).toBe("Carruseles · Maestria Clips");
+    expect(tituloDocumento("/carruseles/01ABC", null, (k) => TEXTOS.es[k])).toBe("Carruseles · SALVAJE");
     // Solo el detalle de una ruta del menú: una subruta de Inicio («/») no marca Inicio.
     expect(enlaceActivo("/no-existe/1", null)).toBeNull();
   });
@@ -91,19 +91,19 @@ describe("navegación principal", () => {
 describe("título de la pestaña por pantalla (opción d, VoiceOver lo anuncia al cambiar)", () => {
   const es = (c: keyof typeof TEXTOS.es) => TEXTOS.es[c];
   const en = (c: keyof typeof TEXTOS.en) => TEXTOS.en[c];
-  it("cada pantalla del menú: «<pantalla> · Maestria Clips», en el idioma de la interfaz", () => {
-    expect(tituloDocumento("/", null, es)).toBe("Inicio · Maestria Clips");
-    expect(tituloDocumento("/publicar", null, es)).toBe(`${TEXTOS.es["f1.trial_reels"]} · Maestria Clips`);
-    expect(tituloDocumento("/cuentas", null, en)).toBe(`${TEXTOS.en["nav.cuentas"]} · Maestria Clips`);
+  it("cada pantalla del menú: «<pantalla> · SALVAJE», en el idioma de la interfaz", () => {
+    expect(tituloDocumento("/", null, es)).toBe("Inicio · SALVAJE");
+    expect(tituloDocumento("/publicar", null, es)).toBe(`${TEXTOS.es["f1.trial_reels"]} · SALVAJE`);
+    expect(tituloDocumento("/cuentas", null, en)).toBe(`${TEXTOS.en["nav.cuentas"]} · SALVAJE`);
     for (const n of NAVEGACION.filter((x) => !x.href.includes("#"))) {
       const [ruta, q] = n.href.split("?");
       const pestana = q ? new URLSearchParams(q).get("pestana") : null;
-      expect(tituloDocumento(ruta, pestana, es)).toBe(`${TEXTOS.es[n.clave]} · Maestria Clips`);
+      expect(tituloDocumento(ruta, pestana, es)).toBe(`${TEXTOS.es[n.clave]} · SALVAJE`);
     }
   });
   it("Logs con la pestaña Errores, la bienvenida y una ruta desconocida", () => {
-    expect(tituloDocumento("/logs", "errores", es)).toBe(`${TEXTOS.es["f1.errores"]} · Maestria Clips`);
-    expect(tituloDocumento("/bienvenida", null, es)).toBe("Bienvenida · Maestria Clips");
-    expect(tituloDocumento("/no-existe", null, es)).toBe("Maestria Clips");
+    expect(tituloDocumento("/logs", "errores", es)).toBe(`${TEXTOS.es["f1.errores"]} · SALVAJE`);
+    expect(tituloDocumento("/bienvenida", null, es)).toBe("Bienvenida · SALVAJE");
+    expect(tituloDocumento("/no-existe", null, es)).toBe("SALVAJE");
   });
 });

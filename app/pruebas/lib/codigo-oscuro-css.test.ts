@@ -43,11 +43,11 @@ const tarjetaVidrio = [22, 32, 64].map((v, i) => Math.round(v * 0.48 + fondo[i] 
 const tarjetaOpaca = rgb("#101a38");
 
 describe("Repaso 22 · bloque .codigo de Sistema", () => {
-  it("el modo claro no cambia: fondo #0d1b46 y texto #d8e3ff", () => {
+  it("el modo claro: fondo azul medianoche #081224 y texto marfil #F7ECD8 (SALVAJE)", () => {
     const claro = regla(".codigo");
     expect(claro).not.toBeNull();
-    expect(claro!.background).toBe("#0d1b46");
-    expect(claro!.color).toBe("#d8e3ff");
+    expect(claro!.background).toBe("#081224");
+    expect(claro!.color).toBe("#F7ECD8");
   });
 
   it("en oscuro tiene regla propia, con fondo más oscuro que la tarjeta y un contorno visible", () => {

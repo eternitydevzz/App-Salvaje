@@ -101,13 +101,15 @@ describe("F0 · tokens de la maqueta v1 y tema por clase", () => {
       expect(claro, `claro: falta ${v}`).toMatch(new RegExp(`${v}:`));
       expect(oscuro, `oscuro: falta ${v}`).toMatch(new RegExp(`${v}:`));
     }
-    expect(claro).toMatch(/--marino:\s*#0d1b46/);
+    expect(claro).toMatch(/--marino:\s*#081224/); // SALVAJE: azul medianoche
   });
 
-  it("el fondo claro tiene las 4 manchas de la maqueta y el oscuro las suyas", () => {
+  // SALVAJE: los dos resplandores del panel SALVAJE (azul arriba y ámbar en la esquina) en claro y en oscuro.
+  it("el fondo claro tiene los 2 resplandores SALVAJE y el oscuro los suyos", () => {
     const body = regla(css, "body")!;
-    expect(body.match(/radial-gradient\(/g)?.length).toBe(4);
-    expect(body).toMatch(/rgb\(201 138 18 \/ \.08\)/);
+    expect(body.match(/radial-gradient\(/g)?.length).toBe(2);
+    expect(body).toMatch(/var\(--resplandor-a\)/);
+    expect(body).toMatch(/var\(--resplandor-b\)/);
     const bodyOscuro = regla(css, ".dark body");
     expect(bodyOscuro, "falta .dark body { … }").not.toBeNull();
     expect(bodyOscuro!.match(/radial-gradient\(/g)?.length).toBe(2);

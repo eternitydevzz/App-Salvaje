@@ -47,21 +47,21 @@ describe("EncabezadoBienvenida (entrada y bienvenida)", () => {
     const html = pintar({ nombre: "Estudio Ana", tiene_logo: true });
     expect(html).toContain("Bienvenida a Estudio Ana");
     expect(html).toContain('src="/api/marca/logo');
-    expect(html).not.toContain("Maestria Clips");
+    expect(html).not.toContain("SALVAJE");
   });
 
   it("con nombre y sin logo: su nombre y el logo de Maestria", () => {
     const html = pintar({ nombre: "Estudio Ana", tiene_logo: false });
     expect(html).toContain("Bienvenida a Estudio Ana");
-    expect(html).toContain("/maestria-m.png");
+    expect(html).toContain("/salvaje-casco.png");
     expect(html).not.toContain("/api/marca/logo");
   });
 
-  it("sin cuenta o mientras carga: «Maestria Clips» y el logo de Maestria", () => {
+  it("sin cuenta o mientras carga: «SALVAJE» y el logo de Maestria", () => {
     for (const marca of [null, { nombre: null, tiene_logo: false }]) {
       const html = pintar(marca);
-      expect(html).toContain("Bienvenida a Maestria Clips");
-      expect(html).toContain("/maestria-m.png");
+      expect(html).toContain("Bienvenida a SALVAJE");
+      expect(html).toContain("/salvaje-casco.png");
     }
   });
 });
@@ -73,7 +73,7 @@ describe("cargarEstadoCabecera sin sesión (regla 39)", () => {
     expect(pedidas).toEqual(["/api/sesion", "/api/marca/publica"]);
   });
 
-  it("si /api/marca/publica falla, sin nombre (cae a «Maestria Clips»)", async () => {
+  it("si /api/marca/publica falla, sin nombre (cae a «SALVAJE»)", async () => {
     fetchFalso({ "/api/sesion": SIN_SESION });
     expect(await cargarEstadoCabecera()).toEqual({ sesion: false, nombre: null, email: null, errores: 0 });
   });

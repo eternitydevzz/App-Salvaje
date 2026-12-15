@@ -51,14 +51,15 @@ function ejecutarScript(guardado: string | null, sistemaOscuro: boolean, almacen
 }
 
 describe("lib/tema · preferencia", () => {
-  it("por defecto es «sistema» (sin nada guardado, con un valor raro o si el almacén falla)", () => {
-    expect(leerPreferencia(almacen())).toBe("sistema");
-    expect(leerPreferencia(almacen({ [CLAVE_TEMA]: "azul" }))).toBe("sistema");
-    expect(leerPreferencia({ getItem: () => { throw new Error("x"); } })).toBe("sistema");
-    expect(leerPreferencia(null)).toBe("sistema");
+  // SALVAJE: el oscuro es el modo principal (decisión del dueño, 15/12/2026).
+  it("por defecto es «oscuro» (sin nada guardado, con un valor raro o si el almacén falla)", () => {
+    expect(leerPreferencia(almacen())).toBe("oscuro");
+    expect(leerPreferencia(almacen({ [CLAVE_TEMA]: "azul" }))).toBe("oscuro");
+    expect(leerPreferencia({ getItem: () => { throw new Error("x"); } })).toBe("oscuro");
+    expect(leerPreferencia(null)).toBe("oscuro");
   });
 
-  it("se guarda en localStorage y se vuelve a leer igual; «sistema» borra la clave", () => {
+  it("se guarda en localStorage y se vuelve a leer igual; «sistema» también se guarda", () => {
     const a = almacen();
     guardarPreferencia(a, "oscuro");
     expect(a.datos.get(CLAVE_TEMA)).toBe("oscuro");
@@ -66,7 +67,7 @@ describe("lib/tema · preferencia", () => {
     guardarPreferencia(a, "claro");
     expect(leerPreferencia(a)).toBe("claro");
     guardarPreferencia(a, "sistema");
-    expect(a.datos.has(CLAVE_TEMA)).toBe(false);
+    expect(a.datos.get(CLAVE_TEMA)).toBe("sistema");
     expect(leerPreferencia(a)).toBe("sistema");
   });
 
@@ -101,13 +102,17 @@ describe("lib/tema · SCRIPT_TEMA (en el <head>, antes de pintar)", () => {
   it("no pone `dark` con «claro» guardado aunque el sistema esté en oscuro", () => {
     expect(ejecutarScript("claro", true).clases.has("dark")).toBe(false);
   });
-  it("sin nada guardado sigue al sistema", () => {
+  it("sin nada guardado abre en oscuro aunque el sistema esté en claro", () => {
     expect(ejecutarScript(null, true).clases.has("dark")).toBe(true);
-    expect(ejecutarScript(null, false).clases.has("dark")).toBe(false);
+    expect(ejecutarScript(null, false).clases.has("dark")).toBe(true);
   });
-  it("si localStorage falla no rompe la página y sigue al sistema", () => {
+  it("con «sistema» guardado sigue al sistema", () => {
+    expect(ejecutarScript("sistema", true).clases.has("dark")).toBe(true);
+    expect(ejecutarScript("sistema", false).clases.has("dark")).toBe(false);
+  });
+  it("si localStorage falla no rompe la página y abre en oscuro", () => {
     expect(ejecutarScript(null, true, true).clases.has("dark")).toBe(true);
-    expect(ejecutarScript(null, false, true).clases.has("dark")).toBe(false);
+    expect(ejecutarScript(null, false, true).clases.has("dark")).toBe(true);
   });
 });
 

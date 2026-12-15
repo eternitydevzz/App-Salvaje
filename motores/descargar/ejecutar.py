@@ -10,17 +10,26 @@ Simulación (MCLIPS_SIMULAR=1): no sale a internet ni llama a yt-dlp. Copia el v
 (MCLIPS_DATOS/simulacion/version-simulada.mp4) si es un vídeo legible o, si no, genera uno corto con ffmpeg (testsrc2), y lo
 anota con datos.simulado = true. Los enlaces a la propia máquina (127.0.0.1, localhost, ::1) sí se bajan con yt-dlp: no salen
 a internet y el ensayo (cli/ensayo) baja así su reel de prueba.
+
+Google Drive (V2-FR-062): un enlace compartido (drive.google.com/file/d/<id>/view, open?id=, uc?id=) no pasa por yt-dlp:
+se pide el archivo a drive.usercontent.google.com/download?id=<id>&export=download&confirm=t. Si Drive responde con su
+aviso de «no se puede analizar en busca de virus» (archivos grandes), se sigue su formulario una vez. Si responde con
+una página (inicia sesión) o con 403/404, el archivo no es público: error `drive_no_publico` con lo que hay que hacer.
+MCLIPS_DRIVE_BASE cambia esa dirección solo por una de esta máquina (pruebas con respuestas grabadas).
 """
 from __future__ import annotations
 
+import html
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -52,6 +61,100 @@ def url_valida(valor: object) -> str:
 
 
 LOCALES = {"127.0.0.1", "localhost", "::1"}
+
+BASE_DRIVE = "https://drive.usercontent.google.com"
+ID_DRIVE = re.compile(r"^[A-Za-z0-9_-]{2,200}$")
+NO_PUBLICO = ("Ese archivo de Google Drive no es público. En Drive, pulsa Compartir → Acceso general → «Cualquier persona "
+              "con el enlace» y vuelve a pegar el enlace.")
+CAMPO_OCULTO = re.compile(r'<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"', re.IGNORECASE)
+ACCION_FORM = re.compile(r'<form[^>]*id="download-form"[^>]*action="([^"]+)"', re.IGNORECASE)
+TROZO = 1024 * 1024
+
+
+def id_de_drive(url: str) -> str | None:
+    """El id del archivo de un enlace compartido de Google Drive; None si el enlace no es de un archivo de Drive."""
+    partes = urlsplit(url)
+    if partes.hostname not in ("drive.google.com", "docs.google.com"):
+        return None
+    m = re.match(r"^/file/d/([^/]+)", partes.path)
+    ident = m.group(1) if m else (parse_qs(partes.query).get("id", [None])[0] if partes.path in ("/open", "/uc") else None)
+    return ident if ident and ID_DRIVE.match(ident) else None
+
+
+def base_drive() -> str:
+    """Dirección de descarga de Drive. MCLIPS_DRIVE_BASE solo vale si es de esta máquina (pruebas grabadas)."""
+    otra = (os.environ.get("MCLIPS_DRIVE_BASE") or "").strip().rstrip("/")
+    return otra if otra and urlsplit(otra).hostname in LOCALES else BASE_DRIVE
+
+
+def _pedir(url: str):
+    peticion = urllib.request.Request(url, headers={"User-Agent": "MaestriaClips/2"})
+    try:
+        return urllib.request.urlopen(peticion, timeout=30)  # noqa: S310 (solo http(s): base fija o local)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404):
+            raise motor.ErrorMotor("drive_no_publico", NO_PUBLICO, f"Drive respondió {e.code} a {url}")
+        raise motor.ErrorMotor("descarga_fallida", "No se pudo descargar el vídeo de Google Drive. Vuelve a intentarlo.",
+                               f"Drive respondió {e.code} a {url}")
+    except (urllib.error.URLError, OSError) as e:
+        raise motor.ErrorMotor("sin_conexion", "Sin conexión a internet: no se pudo descargar el vídeo. "
+                               "Revisa la conexión y vuelve a intentarlo.", f"{type(e).__name__}: {e}")
+
+
+def _formulario_de_aviso(pagina: str, base: str) -> str | None:
+    """La dirección para seguir el aviso de virus de Drive (con su uuid), o None si la página no es ese aviso."""
+    accion = ACCION_FORM.search(pagina)
+    if not accion:
+        return None
+    campos = {html.unescape(k): html.unescape(v) for k, v in CAMPO_OCULTO.findall(pagina)}
+    if "uuid" not in campos or "id" not in campos:
+        return None
+    destino = html.unescape(accion.group(1))
+    # solo se sigue hacia la misma base de descarga (nunca a otra web que diga la página)
+    if not destino.startswith(base + "/"):
+        destino = f"{base}/download"
+    return f"{destino}?{urlencode(campos)}"
+
+
+def descargar_de_drive(ctx: motor.Contexto, url: str, ident: str) -> None:
+    base = base_drive()
+    direccion = f"{base}/download?{urlencode({'id': ident, 'export': 'download', 'confirm': 't'})}"
+    borrar_restos(ctx)
+    inicio = time.monotonic()
+    ctx.progreso(0.02, "descargando")
+    for _ in range(2):  # la segunda vuelta solo si Drive manda su aviso de virus
+        respuesta = _pedir(direccion)
+        tipo = (respuesta.headers.get("Content-Type") or "").lower()
+        if not tipo.startswith("text/html"):
+            break
+        pagina = respuesta.read(512 * 1024).decode("utf-8", errors="replace")
+        siguiente = _formulario_de_aviso(pagina, base)
+        if siguiente is None:
+            raise motor.ErrorMotor("drive_no_publico", NO_PUBLICO, f"Drive devolvió una página ({tipo}) para el id {ident}")
+        direccion = siguiente
+    else:
+        raise motor.ErrorMotor("drive_no_publico", NO_PUBLICO, f"Drive repitió el aviso para el id {ident}")
+    video = ctx.salida / "video.mp4"
+    total = int(respuesta.headers.get("Content-Length") or 0)
+    leido = 0
+    try:
+        with open(video, "wb") as f:
+            while trozo := respuesta.read(TROZO):
+                f.write(trozo)
+                leido += len(trozo)
+                if total:
+                    ctx.progreso(0.02 + 0.9 * leido / total, "descargando")
+    except OSError as e:
+        video.unlink(missing_ok=True)
+        raise motor.fallo_externo("descarga_fallida", "No se pudo guardar el vídeo de Google Drive.", f"{e!r}", e)
+    ctx.medir("descargar", inicio)
+    try:
+        duracion = motor.duracion_s(video)
+    except motor.ErrorMotor:
+        video.unlink(missing_ok=True)
+        raise
+    ctx.anadir_archivo(video, "video")
+    ctx.datos.update({"url": url, "duracion_s": duracion, "fuente": "drive"})
 
 
 def simulado(ctx: motor.Contexto, url: str) -> None:
@@ -89,8 +192,14 @@ def borrar_restos(ctx: motor.Contexto) -> None:
 
 def trabajo(ctx: motor.Contexto) -> None:
     url = url_valida(ctx.opciones.get("url"))
+    ident = id_de_drive(url)
     if os.environ.get("MCLIPS_SIMULAR") == "1" and urlsplit(url).hostname not in LOCALES:
         simulado(ctx, url)
+        if ident:
+            ctx.datos["fuente"] = "drive"
+        return
+    if ident:
+        descargar_de_drive(ctx, url, ident)
         return
     motor.exigir_programa("yt-dlp")
     borrar_restos(ctx)

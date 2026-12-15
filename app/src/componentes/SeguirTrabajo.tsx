@@ -35,6 +35,7 @@ const PASOS_EN: Record<string, string> = {
   "buscando la cara del tramo": "finding the face in the segment",
   "cortando el tramo": "cutting the segment",
   "revisando la calidad": "checking the quality",
+  "dibujando los ganchos": "drawing the hooks",
   // Carruseles (motor carrusel, 2026-12-14).
   "bajando el carrusel original": "downloading the original carousel",
   "escribiendo la descripción": "writing the caption",
@@ -43,6 +44,9 @@ const PASOS_EN: Record<string, string> = {
   "leyendo el carrusel": "reading the carousel",
   "limpiando los slides": "cleaning the slides",
   "redactando la ficha": "writing the card",
+  // Fijados estilo YouTube (motor fijado_youtube).
+  "preparando el fotograma": "preparing the frame",
+  dibujando: "drawing",
 };
 const PASOS_EN_CON_NUMERO: [RegExp, string][] = [
   [/^cortando clip (\d+) de (\d+)$/, "cutting clip $1 of $2"],
@@ -53,6 +57,8 @@ const PASOS_EN_CON_NUMERO: [RegExp, string][] = [
   [/^corrigiendo el slide (\d+) con Codex$/, "fixing slide $1 with Codex"],
   // Etiquetas de gancho (diseño 2026-12-14-etiquetas-gancho).
   [/^etiquetando gancho (\d+) de (\d+)$/, "labelling hook $1 of $2"],
+  // Fijados estilo YouTube (motor fijado_youtube).
+  [/^imagen (\d+) de (\d+)$/, "image $1 of $2"],
 ];
 
 /** El paso en el idioma de la interfaz. Uno que no se conoce se enseña tal cual. */

@@ -10,6 +10,7 @@ import { huella, type PersonaPublica } from "../sesion";
 import { ErrorApiLocal } from "../api";
 import { crearClienteCentral } from "./cliente";
 import { misClientes, fijarClienteActivo } from "./clientes";
+import type { Rol } from "./tipos";
 
 const MARGEN_REFRESCO_MS = 5 * 60 * 1000;
 
@@ -101,7 +102,10 @@ export async function entrarCentral(email: string, contrasena: string): Promise<
   // B3: el primer cliente (por nombre) queda elegido; sin ninguno, las rutas responden 409 sin_cliente hasta elegir uno.
   try {
     const [primero] = await misClientes(s.access_token);
-    if (primero) fijarClienteActivo(db, token, primero);
+    if (primero) {
+      fijarClienteActivo(db, token, primero);
+      await releerRolCentral(db, token, s.access_token);
+    }
   } catch {
     /* sin clientes legibles ahora: se elige luego en el selector (PUT /api/central/clientes) */
   }
@@ -155,7 +159,61 @@ async function refrescar(db: Database.Database, f: FilaSesion): Promise<string |
     ahoraIso(),
     f.token_local_hash,
   );
+  // Review Focus 1: con cada refresco, el rol y en_prueba del cliente activo vuelven a salir del central.
+  await releerRolDeFila(db, f.token_local_hash, f.persona_id, s.access_token);
   return s.access_token;
+}
+
+/**
+ * ¿La persona de esta sesión está «en prueba» en el cliente activo? Sale de `sesion_central.en_prueba` (migración 0031),
+ * releída del central al refrescar la sesión y al elegir cliente. null si no se sabe o no tiene rol (entonces no publica).
+ */
+export function enPruebaDe(db: Database.Database, tokenLocal: string): boolean | null {
+  const f = db.prepare("SELECT en_prueba FROM sesion_central WHERE token_local_hash = ?").get(huella(tokenLocal)) as { en_prueba: number | null } | undefined;
+  return f?.en_prueba == null ? null : f.en_prueba === 1;
+}
+
+/**
+ * Review Focus 1: relee del central el rol y `en_prueba` de la persona en el cliente activo y los deja en la sesión local
+ * (`rol_activo` y `en_prueba`). Sin membresía, bloqueada o pendiente: la sesión se queda sin cliente activo (las
+ * rutas responden 409 sin_cliente). Si el central no responde, se queda todo como estaba.
+ */
+export async function releerRolCentral(db: Database.Database, tokenLocal: string, access: string): Promise<void> {
+  const f = filaDe(db, tokenLocal);
+  if (f) await releerRolDeFila(db, f.token_local_hash, f.persona_id, access);
+}
+
+async function releerRolDeFila(db: Database.Database, hash: string, persona_id: string, access: string): Promise<void> {
+  const fila = db.prepare("SELECT cliente_activo FROM sesion_central WHERE token_local_hash = ?").get(hash) as { cliente_activo: string | null } | undefined;
+  const cliente = fila?.cliente_activo;
+  if (!cliente) return;
+  let rol: Rol | null = null;
+  let prueba: boolean | null = null;
+  try {
+    const c = crearClienteCentral(access);
+    const yo = await c.from("persona").select("es_superadmin, estado").eq("id", persona_id).maybeSingle();
+    if (yo.error) return;
+    const p = yo.data as { es_superadmin?: boolean; estado?: string } | null;
+    if (p?.estado === "activa" && p.es_superadmin) {
+      rol = "superadmin";
+      prueba = false;
+    } else if (p?.estado === "activa") {
+      const m = await c.from("membresia").select("rol, en_prueba").eq("persona_id", persona_id).eq("cliente_id", cliente).is("eliminado_en", null).maybeSingle();
+      if (m.error) return;
+      const fm = m.data as { rol: Rol; en_prueba: boolean } | null;
+      if (fm) {
+        rol = fm.rol;
+        prueba = fm.en_prueba !== false;
+      }
+    }
+  } catch {
+    return; // sin red: se queda lo de antes
+  }
+  if (rol) {
+    db.prepare("UPDATE sesion_central SET rol_activo = ?, en_prueba = ?, actualizado_en = ? WHERE token_local_hash = ?").run(rol, prueba === false ? 0 : 1, ahoraIso(), hash);
+  } else {
+    db.prepare("UPDATE sesion_central SET cliente_activo = NULL, rol_activo = NULL, en_prueba = NULL, actualizado_en = ? WHERE token_local_hash = ?").run(ahoraIso(), hash);
+  }
 }
 
 /**

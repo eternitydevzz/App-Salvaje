@@ -10,6 +10,7 @@ import { leerClip, rutaEnDatos } from "../brutos";
 import { colaDeLaApp } from "../trabajos";
 import type { Cola } from "../cola";
 import { crearClienteCentral } from "./cliente";
+import { personaDelToken } from "./clientes";
 import type { EncargoCentral } from "./tipos";
 
 type Resultado = { estado: "hecho" | "fallido"; resultado: Record<string, unknown> };
@@ -80,12 +81,69 @@ async function ejecutar(db: Database.Database, e: EncargoCentral): Promise<Resul
 
 let ocupado = false;
 
+/**
+ * F1c: resultados de encargos ya hechos que el central aún no ha aceptado (sin red). Se reenvían en la siguiente pasada
+ * antes de tomar encargos nuevos. Si la app se cierra, el resultado sale de su línea de Logs (nota JSON).
+ */
+const resultadosPendientes = new Map<string, Resultado>();
+
+/** Solo para pruebas: como si la app se hubiera cerrado. */
+export function olvidarResultadosPendientes(): void {
+  resultadosPendientes.clear();
+}
+
+/** El resultado guardado en Logs al hacer el encargo (`nota` = { estado, resultado }); null si esta app no lo hizo. */
+function resultadoDeLogs(db: Database.Database, id: string): Resultado | null {
+  const f = db.prepare("SELECT nota FROM actividad WHERE donde = ? AND tipo LIKE 'encargo.%' ORDER BY creado_en DESC LIMIT 1").get(`encargo ${id}`) as { nota: string | null } | undefined;
+  if (!f?.nota) return null;
+  try {
+    const r = JSON.parse(f.nota) as Partial<Resultado>;
+    if ((r.estado === "hecho" || r.estado === "fallido") && r.resultado && typeof r.resultado === "object") return { estado: r.estado, resultado: r.resultado };
+  } catch {
+    /* nota de otra cosa */
+  }
+  return null;
+}
+
+async function guardarEnCentral(central: ReturnType<typeof crearClienteCentral>, id: string, r: Resultado): Promise<void> {
+  const u = await central.from("encargo").update({ estado: r.estado, resultado: r.resultado, actualizado_en: ahoraIso() }).eq("id", id);
+  if (u.error) throw new Error(u.error.message || String(u.error.code ?? "error"));
+}
+
+/**
+ * Encargos de esta persona que el central aún ve `en_curso`: si esta app ya los hizo (en memoria o en Logs), manda su
+ * resultado. Los que esta app no ha hecho no se tocan (nunca se ejecutan dos veces). false si el central no responde.
+ */
+async function reenviarResultados(db: Database.Database, central: ReturnType<typeof crearClienteCentral>, yo: string): Promise<boolean> {
+  let enCurso: { id: string }[];
+  try {
+    const r = await central.from("encargo").select("id").eq("ejecuta", yo).eq("estado", "en_curso").is("eliminado_en", null);
+    if (r.error) return false;
+    enCurso = (r.data ?? []) as { id: string }[];
+  } catch {
+    return false;
+  }
+  for (const { id } of enCurso) {
+    const r = resultadosPendientes.get(id) ?? resultadoDeLogs(db, id);
+    if (!r) continue;
+    try {
+      await guardarEnCentral(central, id, r);
+      resultadosPendientes.delete(id);
+    } catch {
+      resultadosPendientes.set(id, r);
+      return false; // sigue sin red: se reintenta en la siguiente pasada
+    }
+  }
+  return true;
+}
+
 /** Toma los encargos pendientes de la persona del token y los hace uno a uno. Devuelve cuántos ha atendido. */
 export async function atenderEncargos(db: Database.Database, token: string): Promise<number> {
   if (ocupado) return 0;
   ocupado = true;
   try {
     const central = crearClienteCentral(token);
+    if (!(await reenviarResultados(db, central, personaDelToken(token)))) return 0;
     let encargos: EncargoCentral[];
     try {
       const r = await central.rpc("tomar_encargos");
@@ -98,14 +156,23 @@ export async function atenderEncargos(db: Database.Database, token: string): Pro
       const r = await ejecutar(db, e);
       const local = db.prepare("SELECT 1 FROM marca WHERE id = ?").get(e.cliente_id) ? e.cliente_id : null;
       if (local) {
-        registrarActividad(db, { marca_id: local, persona_id: e.ejecuta, quien: "sistema", tipo: `encargo.${e.tipo}`, donde: `encargo ${e.id}`, resultado: r.estado === "hecho" ? "ok" : `fallido: ${String(r.resultado.motivo)}` });
+        registrarActividad(db, {
+          marca_id: local,
+          persona_id: e.ejecuta,
+          quien: "sistema",
+          tipo: `encargo.${e.tipo}`,
+          donde: `encargo ${e.id}`,
+          resultado: r.estado === "hecho" ? "ok" : `fallido: ${String(r.resultado.motivo)}`,
+          // F1c: el resultado entero, para reenviarlo al central si ahora no lo acepta y la app se cierra.
+          nota: JSON.stringify(r),
+        });
       }
       try {
-        const u = await central.from("encargo").update({ estado: r.estado, resultado: r.resultado, actualizado_en: ahoraIso() }).eq("id", e.id);
-        if (u.error) throw new Error(u.error.message);
+        await guardarEnCentral(central, e.id, r);
       } catch (err) {
-        // El encargo se hizo pero el central no se enteró: queda en_curso allí. Se anota para verlo en Logs → Errores.
-        if (local) registrarError(db, { marca_id: local, persona_id: e.ejecuta, sitio: "central.encargos", texto: `No pude guardar en el central el resultado del encargo ${e.id} (${r.estado}): ${(err as Error)?.message || String(err)}` });
+        // El encargo se hizo pero el central no se enteró: queda en_curso allí y se reenvía en la siguiente pasada (F1c).
+        resultadosPendientes.set(e.id, r);
+        if (local) registrarError(db, { marca_id: local, persona_id: e.ejecuta, sitio: "central.encargos", texto: `No pude guardar en el central el resultado del encargo ${e.id} (${r.estado}): ${(err as Error)?.message || String(err)}. Se reintenta al volver la red.` });
       }
     }
     return encargos.length;

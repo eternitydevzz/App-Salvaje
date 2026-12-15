@@ -15,6 +15,8 @@ import { Esqueleto } from "./Logs";
 import { useCarga } from "./useCarga";
 import { useIdioma } from "./Idioma";
 import { AjustesGlobales } from "./AjustesGlobales";
+import { AjServidor } from "./AjServidor";
+import { AjOnboarding } from "./AjOnboarding";
 
 /** Etiqueta de campo como `label.et` de la maqueta (12 px, seminegrita, texto-2). */
 const ET = "text-[12px] font-semibold text-[var(--texto-2)]";
@@ -173,7 +175,10 @@ export function GAjustes() {
         <Preferencias />
         {/* F5b (v2): «Ajustes globales», solo el superadmin en modo central; si no, no pinta nada. */}
         <AjustesGlobales />
+        <AjOnboarding />
       </div>
+      {/* F1b (A11): Servidor central, solo para el superadmin (la API responde 403 a los demás y no se pinta). */}
+      <AjServidor />
     </section>
   );
 }

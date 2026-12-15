@@ -1,6 +1,6 @@
-import { Pantalla } from "@/componentes/Pantalla";
+import { RevCola } from "@/componentes/RevCola";
 
-// Reserva de la oleada 2 (Tarea 0): la pantalla de verdad la construye su agente. Solo en modo central sale en el menú.
+// F4a · Revisión (V2-FR-030, V2-FR-031): solo en modo central sale en el menú (menuDe).
 export default function PaginaRevision() {
-  return <Pantalla titulo="v2.nav.revision" />;
+  return <RevCola />;
 }

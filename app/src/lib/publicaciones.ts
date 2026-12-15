@@ -12,7 +12,7 @@ import { leerSecreto, simulando } from "./conexiones";
 import { registrarError } from "./registro";
 import { nuevoId } from "./ulid";
 import { ahoraIso, fechaHoraLocal } from "./fechas";
-import { crearClienteZernio, horaPublicacion } from "@/integraciones/zernio/cliente";
+import { crearClienteZernio, horaPublicacion, type ResultadoPublicacion } from "@/integraciones/zernio/cliente";
 import { seguirPublicacion } from "./estado-publicacion";
 import { traducirErrorZernio } from "./errores-zernio";
 import { ErrorIntegracion, type Fetch } from "@/integraciones/comun/http";
@@ -21,12 +21,200 @@ import { ejecutarMotor, carpetaTrabajo } from "./motores";
 import { ERROR_CIERRE_PUBLICANDO } from "./cola";
 import { carruselParaPublicar, avisosLimitesCarrusel } from "./publicar-carrusel";
 import { alQuedarPublicada } from "./central/bandeja";
+import { hayCentral } from "./central/config";
+import { crearClienteCentral } from "./central/cliente";
+import { tokenCentralDeAlguna } from "./central/sesion-central";
+import { puede } from "./permisos";
+import { huella as huellaSesion } from "./sesion";
+import { descripcionPorRed, type RedSocial } from "./descripciones";
+import type { Rol } from "./central/tipos";
 
 const MIN = 60_000;
 const DIAS_ENTRE_REPETICIONES = 4;
 const MAXIMO_TRIAL_AL_DIA = 10;
 const MINUTOS_MINIMOS = 30;
 const MINUTOS_RECOMENDADOS = 45;
+/** V2-FR-027: más de 6 Trial Reels por cada reel de feed en una cuenta → aviso (no bloquea). */
+const TRIALS_POR_FEED = 6;
+/** Ventana de lo que se pide al central y de la proporción trials/feed. Las reglas de 4 días y 24 h caben de sobra. */
+export const DIAS_PUBLICACIONES_EQUIPO = 30;
+
+/** Una publicación de la cuenta según el central (de cualquier clipper o equipo): lo mínimo para las reglas. */
+export interface PublicacionDeCuenta {
+  id: string;
+  huella_dhash: string | null;
+  tipo: string;
+  publicada_en: string;
+}
+
+/**
+ * V2-FR-026 (Review Focus 2): las publicaciones de TODOS en esa cuenta (también las de otros clientes que la tienen dada
+ * de alta), con el JWT de la persona. `publicaciones_de_cuenta` (central, A5) da solo id, huella, tipo y fecha.
+ * Si el central no responde o lo niega: 503 sin_conexion (quien llama decide si sigue con lo local).
+ */
+export async function publicacionesDeCuenta(token: string, cuenta: string, desde: Date | string): Promise<PublicacionDeCuenta[]> {
+  const iso = typeof desde === "string" ? desde : desde.toISOString();
+  let r: { data: unknown; error: { message?: string } | null };
+  try {
+    r = (await crearClienteCentral(token).rpc("publicaciones_de_cuenta", { cuenta, desde: iso })) as typeof r;
+  } catch (e) {
+    r = { data: null, error: { message: (e as Error)?.message } };
+  }
+  if (r.error) {
+    throw new ErrorApiLocal("sin_conexion", `No puedo leer del servidor central lo publicado en esa cuenta${r.error.message ? ` (${r.error.message})` : ""}.`, 503, {
+      mensaje_en: "I can't read from the central server what has been published on that account.",
+    });
+  }
+  return ((r.data ?? []) as PublicacionDeCuenta[]).map((f) => ({ id: f.id, huella_dhash: f.huella_dhash ?? null, tipo: f.tipo, publicada_en: f.publicada_en }));
+}
+
+/** Aviso cuando se publica sin poder mirar el central: las reglas solo ven lo de este equipo. */
+const AVISO_SIN_CENTRAL = "No pude consultar el servidor central: las reglas de publicación solo han mirado lo de este equipo, no lo de otros clippers en esta cuenta.";
+const AVISO_SIN_CENTRAL_EN = "I could not check the central server: the posting rules only looked at this computer, not at other clippers on this account.";
+
+/**
+ * En modo central, lo publicado en la cuenta por todos (desde hace 30 días). En modo local, nada. Si no hay token o el
+ * central no responde, sigue sin ello y lo avisa (nunca bloquea por eso: la parte local sigue funcionando).
+ */
+export async function publicacionesDelEquipo(
+  db: Database.Database,
+  cuenta_id: string,
+  opciones: { tokenCentral?: string | null; ahora?: Date } = {},
+): Promise<{ externas: PublicacionDeCuenta[]; avisos: string[]; avisos_en: string[] }> {
+  if (!hayCentral()) return { externas: [], avisos: [], avisos_en: [] };
+  const desde = new Date((opciones.ahora ?? new Date()).getTime() - DIAS_PUBLICACIONES_EQUIPO * 24 * 60 * MIN);
+  try {
+    const token = opciones.tokenCentral ?? (await tokenCentralDeAlguna(db))?.token ?? null;
+    if (!token) throw new Error("sin sesión central");
+    return { externas: await publicacionesDeCuenta(token, cuenta_id, desde), avisos: [], avisos_en: [] };
+  } catch {
+    return { externas: [], avisos: [AVISO_SIN_CENTRAL], avisos_en: [AVISO_SIN_CENTRAL_EN] };
+  }
+}
+
+/** V2-FR-027: trials y reels de feed («feed» en el central, «normal» en local) y si pasa de 6:1. Nunca bloquea. */
+export function avisoFeed(pubs: { tipo: string }[]): { trials: number; feed: number; aviso: boolean } {
+  const trials = pubs.filter((p) => p.tipo === "trial").length;
+  const feed = pubs.filter((p) => p.tipo === "feed" || p.tipo === "normal").length;
+  return { trials, feed, aviso: trials / Math.max(feed, 1) > TRIALS_POR_FEED };
+}
+
+/**
+ * V2-FR-030/031: publicar directo (la ruta de la persona). Un clipper en prueba no puede: lo envía a Revisión. El camino
+ * del encargo aprobado (lib/central/encargos.ts) no pasa por aquí. Sin rol central (modo local o clave de CLI), nada.
+ */
+export function exigirPublicarDirecto(rol: Rol | null, enPrueba: boolean): void {
+  if (!rol) return;
+  if (puede(rol, "publicar", { enPrueba })) return;
+  if (rol === "clipper") {
+    throw new ErrorApiLocal("en_prueba", "Aún estás en prueba: no puedes publicar directo. Envíalo a revisión y tu director lo aprobará.", 403, {
+      mensaje_en: "You are still on trial: you can't publish directly. Send it for review and your director will approve it.",
+    });
+  }
+  throw new ErrorApiLocal("sin_permiso", "Tu rol no tiene permiso para publicar.", 403, { mensaje_en: "Your role is not allowed to publish." });
+}
+
+/** ¿Sigue en prueba esta persona en ese cliente? Lo dice el central (membresia.en_prueba). Sin respuesta: 503. */
+export async function enPruebaEnCentral(token: string, persona_id: string, cliente_id: string): Promise<boolean> {
+  let r: { data: { en_prueba?: boolean } | null; error: { message?: string } | null };
+  try {
+    r = (await crearClienteCentral(token).from("membresia").select("en_prueba").eq("persona_id", persona_id).eq("cliente_id", cliente_id).is("eliminado_en", null).maybeSingle()) as typeof r;
+  } catch (e) {
+    r = { data: null, error: { message: (e as Error)?.message } };
+  }
+  if (r.error) {
+    throw new ErrorApiLocal("sin_conexion", "No puedo comprobar en el servidor central si puedes publicar directo. Vuelve a intentarlo.", 503, {
+      mensaje_en: "I can't check on the central server whether you can publish directly. Try again.",
+    });
+  }
+  return r.data?.en_prueba !== false;
+}
+
+/**
+ * Lo último que la sesión local sabe de `en_prueba` (Review Focus 1: A1 lo guarda en `sesion_central` al refrescar la
+ * sesión). null si la columna aún no existe o no tiene valor.
+ */
+function enPruebaGuardado(db: Database.Database, tokenLocal: string | null): boolean | null {
+  if (!tokenLocal) return null;
+  const columnas = db.prepare("PRAGMA table_info(sesion_central)").all() as { name: string }[];
+  if (!columnas.some((c) => c.name === "en_prueba")) return null;
+  const f = db.prepare("SELECT en_prueba FROM sesion_central WHERE token_local_hash = ?").get(huellaSesion(tokenLocal)) as { en_prueba: number | null } | undefined;
+  return f?.en_prueba === null || f?.en_prueba === undefined ? null : f.en_prueba === 1;
+}
+
+/**
+ * La barrera de la ruta de publicar directo: con rol de clipper, pregunta al central si sigue en prueba. Si el central no
+ * responde, vale lo último guardado en la sesión; sin eso, 503 (no se deja publicar a ciegas).
+ */
+export async function comprobarPublicarDirecto(
+  ctx: { db: Database.Database; persona_id: string; marca_id: string; rol_central: Rol | null; quien?: string },
+  tokenCentral: string | null,
+  tokenLocal: string | null = null,
+): Promise<void> {
+  // B7: una clave de CLI/MCP no trae sesión (rol_central null): en modo central vale el rol de su persona en el cliente.
+  if (ctx.quien && ctx.quien !== "persona") return comprobarPublicarDirectoDePersona(ctx.db, ctx.persona_id, ctx.marca_id, null);
+  if (!ctx.rol_central) return;
+  let enPrueba = false;
+  if (ctx.rol_central === "clipper") {
+    try {
+      if (!tokenCentral) throw new ErrorApiLocal("sin_conexion", "No puedo hablar con el servidor central. Comprueba la conexión y vuelve a intentarlo.", 503, {
+        mensaje_en: "I can't reach the central server. Check the connection and try again.",
+      });
+      enPrueba = await enPruebaEnCentral(tokenCentral, ctx.persona_id, ctx.marca_id);
+    } catch (e) {
+      const guardado = enPruebaGuardado(ctx.db, tokenLocal);
+      if (guardado === null) throw e;
+      enPrueba = guardado;
+    }
+  }
+  exigirPublicarDirecto(ctx.rol_central, enPrueba);
+}
+
+/** Lo último que este equipo sabe del rol y `en_prueba` de una persona en un cliente (su sesión más reciente en él). */
+function rolGuardadoDePersona(db: Database.Database, persona_id: string, marca_id: string): { rol: Rol | null; enPrueba: boolean | null } | null {
+  const columnas = db.prepare("PRAGMA table_info(sesion_central)").all() as { name: string }[];
+  const conPrueba = columnas.some((c) => c.name === "en_prueba");
+  const f = db
+    .prepare(`SELECT rol_activo, ${conPrueba ? "en_prueba" : "NULL AS en_prueba"} FROM sesion_central WHERE persona_id = ? AND cliente_activo = ? ORDER BY actualizado_en DESC LIMIT 1`)
+    .get(persona_id, marca_id) as { rol_activo: Rol | null; en_prueba: number | null } | undefined;
+  return f ? { rol: f.rol_activo, enPrueba: f.en_prueba == null ? null : f.en_prueba === 1 } : null;
+}
+
+/**
+ * B7: publicar directo por un camino sin la sesión de la ruta (clave de CLI/MCP, fijados). Solo en modo central. El rol
+ * es `rolConocido` (el de la sesión) o el guardado de esa persona en el cliente; sin rol, 403. Un clipper pregunta al
+ * central con el token de su propia sesión (si es la más reciente); si no se puede, vale lo guardado; sin nada, 503.
+ */
+export async function comprobarPublicarDirectoDePersona(db: Database.Database, persona_id: string, marca_id: string, rolConocido: Rol | null): Promise<void> {
+  if (!hayCentral()) return;
+  const guardado = rolGuardadoDePersona(db, persona_id, marca_id);
+  const rol = rolConocido ?? guardado?.rol ?? null;
+  if (!rol) {
+    throw new ErrorApiLocal("sin_permiso", "No sé tu rol en este cliente. Entra en la app con tu cuenta, elige este cliente y vuelve a intentarlo.", 403, {
+      mensaje_en: "I don't know your role in this client. Sign in to the app with your account, pick this client and try again.",
+    });
+  }
+  let enPrueba = false;
+  if (rol === "clipper") {
+    let enCentral: boolean | null = null;
+    let fallo: unknown = null;
+    try {
+      const alguna = await tokenCentralDeAlguna(db);
+      if (alguna?.persona_id === persona_id) enCentral = await enPruebaEnCentral(alguna.token, persona_id, marca_id);
+    } catch (e) {
+      fallo = e;
+    }
+    const sabido = enCentral ?? guardado?.enPrueba ?? null;
+    if (sabido === null) {
+      if (fallo) throw fallo;
+      throw new ErrorApiLocal("sin_conexion", "No puedo comprobar en el servidor central si puedes publicar directo. Abre la app con tu cuenta y vuelve a intentarlo.", 503, {
+        mensaje_en: "I can't check on the central server whether you can publish directly. Open the app with your account and try again.",
+      });
+    }
+    enPrueba = sabido;
+  }
+  exigirPublicarDirecto(rol, enPrueba);
+}
 
 export interface PedidoPublicar {
   /** Lo que se publica: una versión (Reel) o un carrusel cerrado (C7). Siempre uno y solo uno. */
@@ -55,6 +243,10 @@ export interface Preparada {
   avisos_en: string[];
   /** Regla 20: la ubicación que se escribirá en la copia que se sube (la de la cuenta o la de la marca). */
   ubicacion: Ubicacion | null;
+  /** v2 (F4b): la red de la cuenta; TikTok, YouTube y Facebook se publican sin Trial. */
+  red: RedSocial;
+  /** YouTube: el título del Short (el gancho, hasta 100 caracteres); null en las demás. */
+  titulo: string | null;
 }
 
 const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
@@ -70,8 +262,27 @@ export function exigirClaveZernio(db: Database.Database, marca_id: string, simul
   }
 }
 
+/**
+ * Una imagen suelta en el feed (fijados, V2-FR-063): sube la imagen y crea el post en Zernio. FR-034: solo este módulo
+ * llama a crearPublicacion; quien la usa ya ha exigido `confirmar: true`, permisos, cuenta activa y la clave de Zernio.
+ */
+export async function publicarImagenSuelta(
+  zernio: ReturnType<typeof crearClienteZernio>,
+  p: { cuentaId: string; texto: string; nombre: string; datos: Buffer; claveIdempotencia: string },
+): Promise<ResultadoPublicacion> {
+  const url = await zernio.subirImagen({ nombre: p.nombre, tipo: "image/jpeg", datos: p.datos });
+  return zernio.crearPublicacion({ cuentaId: p.cuentaId, texto: p.texto, imagenes: [url], trial: null, claveIdempotencia: p.claveIdempotencia });
+}
+
 /** Valida el pedido, las reglas, el archivo y que esté la clave de Zernio. No escribe nada. */
-export function prepararPublicacion(db: Database.Database, marca_id: string, cuerpo: Record<string, unknown>, ahora: Date = new Date()): Preparada {
+export function prepararPublicacion(
+  db: Database.Database,
+  marca_id: string,
+  cuerpo: Record<string, unknown>,
+  ahora: Date = new Date(),
+  opciones: { externas?: PublicacionDeCuenta[] } = {},
+): Preparada {
+  const externas = opciones.externas ?? [];
   cuerpo = { ...cuerpo };
   const reintentar_id = texto(cuerpo.reintentar_id) ?? null;
   if (reintentar_id) {
@@ -97,9 +308,9 @@ export function prepararPublicacion(db: Database.Database, marca_id: string, cue
   if (!version_id && !carrusel_id) throw new ErrorApiLocal("datos_invalidos", "Falta la versión que quieres publicar.", 400, { mensaje_en: "The version to publish is missing.", campo: "version_id" });
   if (!cuenta_id) throw new ErrorApiLocal("datos_invalidos", "Falta la cuenta donde publicar.", 400, { mensaje_en: "The account to publish to is missing.", campo: "cuenta_social_id" });
   // Un carrusel siempre es publicación normal: los Trial son solo de Reels (regla 56).
-  const tipo = cuerpo.tipo === undefined ? (carrusel_id ? "normal" : "trial") : cuerpo.tipo;
-  if (tipo !== "trial" && tipo !== "normal") throw new ErrorApiLocal("datos_invalidos", "El tipo debe ser «trial» o «normal».", 400, { mensaje_en: "The type must be \"trial\" or \"normal\".", campo: "tipo" });
-  if (carrusel_id && tipo === "trial") {
+  const tipoPedido = cuerpo.tipo as "trial" | "normal" | undefined;
+  if (tipoPedido !== undefined && tipoPedido !== "trial" && tipoPedido !== "normal") throw new ErrorApiLocal("datos_invalidos", "El tipo debe ser «trial» o «normal».", 400, { mensaje_en: "The type must be \"trial\" or \"normal\".", campo: "tipo" });
+  if (carrusel_id && tipoPedido === "trial") {
     throw new ErrorApiLocal("trial_no_carrusel", "Un carrusel no puede ir como Trial Reel: los Trial son solo de Reels. Publícalo como publicación normal.", 400, {
       mensaje_en: "A carousel cannot go out as a Trial Reel: Trials are only for Reels. Publish it as a regular post.",
       campo: "tipo",
@@ -113,8 +324,8 @@ export function prepararPublicacion(db: Database.Database, marca_id: string, cue
   }
 
   const cuenta = db
-    .prepare("SELECT id, usuario, zernio_cuenta_id, estado FROM cuenta_social WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
-    .get(cuenta_id, marca_id) as { id: string; usuario: string; zernio_cuenta_id: string | null; estado: string } | undefined;
+    .prepare("SELECT id, red, usuario, zernio_cuenta_id, estado FROM cuenta_social WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
+    .get(cuenta_id, marca_id) as { id: string; red: RedSocial; usuario: string; zernio_cuenta_id: string | null; estado: string } | undefined;
   if (!cuenta) throw new ErrorApiLocal("no_encontrado", "No existe esa cuenta.", 404, { mensaje_en: "That account does not exist." });
   if (cuenta.estado !== "activa") {
     throw new ErrorApiLocal("cuenta_inactiva", `@${cuenta.usuario} está ${cuenta.estado}. Actívala antes de publicar.`, 400, {
@@ -127,11 +338,20 @@ export function prepararPublicacion(db: Database.Database, marca_id: string, cue
     });
   }
 
-  if (carrusel_id) return prepararCarrusel(db, marca_id, carrusel_id, { cuenta: { ...cuenta, zernio_cuenta_id: cuenta.zernio_cuenta_id }, tipo, programada, ahora, reintentar_id, textoPedido: texto(cuerpo.texto) });
+  // Sin tipo: Trial Reel en Instagram; en TikTok, YouTube o Facebook (y un carrusel), normal. Los Trial son solo de Instagram.
+  const tipo: "trial" | "normal" = tipoPedido ?? (carrusel_id || cuenta.red !== "instagram" ? "normal" : "trial");
+  if (tipo === "trial" && cuenta.red !== "instagram") {
+    throw new ErrorApiLocal("trial_solo_instagram", `@${cuenta.usuario} es de ${cuenta.red}: los Trial Reels son solo de Instagram. Publícalo como publicación normal.`, 400, {
+      mensaje_en: `@${cuenta.usuario} is a ${cuenta.red} account: Trial Reels are only for Instagram. Publish it as a regular post.`,
+      campo: "tipo",
+    });
+  }
+
+  if (carrusel_id) return prepararCarrusel(db, marca_id, carrusel_id, { cuenta: { ...cuenta, zernio_cuenta_id: cuenta.zernio_cuenta_id }, tipo, programada, ahora, reintentar_id, textoPedido: texto(cuerpo.texto), externas });
 
   const v = db
-    .prepare("SELECT id, descripcion, huella_dhash, ruta, limpio FROM version WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
-    .get(version_id, marca_id) as { id: string; descripcion: string | null; huella_dhash: string | null; ruta: string | null; limpio: number } | undefined;
+    .prepare("SELECT id, gancho, descripcion, huella_dhash, ruta, limpio FROM version WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
+    .get(version_id, marca_id) as { id: string; gancho: string | null; descripcion: string | null; huella_dhash: string | null; ruta: string | null; limpio: number } | undefined;
   if (!v) throw new ErrorApiLocal("no_encontrado", "No existe esa versión.", 404, { mensaje_en: "That version does not exist." });
   if (!v.limpio) {
     throw new ErrorApiLocal("version_sin_limpiar", "A esta versión aún no se le han quitado los metadatos. Límpiala antes de publicar.", 400, {
@@ -147,8 +367,9 @@ export function prepararPublicacion(db: Database.Database, marca_id: string, cue
   }
 
   exigirClaveZernio(db, marca_id, simulando());
-  const { avisos, avisos_en } = comprobarReglas(db, { cuenta, version: v, tipo, momento: programada ?? ahora, excluir: reintentar_id });
-  const textoFinal = texto(cuerpo.texto) ?? v.descripcion ?? "";
+  const { avisos, avisos_en } = comprobarReglas(db, { cuenta, version: v, tipo, momento: programada ?? ahora, excluir: reintentar_id, externas });
+  // V2-FR-025: el texto de cada red (su límite de caracteres) y, en YouTube, el título (el gancho).
+  const { texto: textoFinal, titulo } = descripcionPorRed(cuenta.red, { gancho: v.gancho, descripcion: texto(cuerpo.texto) ?? v.descripcion ?? "" });
   if (!textoFinal.trim()) {
     // Se deja publicar (decisión del dueño), pero que no pille por sorpresa.
     avisos.push("Esta versión no tiene descripción: se publicará sin texto. Escríbela en Versiones («Escribir descripciones») o pon un texto arriba.");
@@ -164,6 +385,8 @@ export function prepararPublicacion(db: Database.Database, marca_id: string, cue
     avisos,
     avisos_en,
     ubicacion: ubicacionParaCuenta(db, marca_id, cuenta.id),
+    red: cuenta.red,
+    titulo,
   };
 }
 
@@ -176,11 +399,11 @@ function prepararCarrusel(
   db: Database.Database,
   marca_id: string,
   carrusel_id: string,
-  a: { cuenta: { id: string; usuario: string; zernio_cuenta_id: string }; tipo: "trial" | "normal"; programada: Date | null; ahora: Date; reintentar_id: string | null; textoPedido: string | undefined },
+  a: { cuenta: { id: string; red: RedSocial; usuario: string; zernio_cuenta_id: string }; tipo: "trial" | "normal"; programada: Date | null; ahora: Date; reintentar_id: string | null; textoPedido: string | undefined; externas: PublicacionDeCuenta[] },
 ): Preparada {
   const c = carruselParaPublicar(db, marca_id, carrusel_id);
   exigirClaveZernio(db, marca_id, simulando());
-  const { avisos, avisos_en } = comprobarReglas(db, { cuenta: a.cuenta, version: null, tipo: a.tipo, momento: a.programada ?? a.ahora, excluir: a.reintentar_id });
+  const { avisos, avisos_en } = comprobarReglas(db, { cuenta: a.cuenta, version: null, tipo: a.tipo, momento: a.programada ?? a.ahora, excluir: a.reintentar_id, externas: a.externas });
   const textoFinal = a.textoPedido ?? c.descripcion ?? "";
   if (!textoFinal.trim()) {
     avisos.push("Este carrusel no tiene descripción: se publicará sin texto. Escríbela en Carruseles o pon un texto arriba.");
@@ -196,6 +419,8 @@ function prepararCarrusel(
     avisos,
     avisos_en,
     ubicacion: null,
+    red: a.cuenta.red,
+    titulo: null,
   };
 }
 
@@ -286,15 +511,21 @@ export function reintentable(p: { estado: string; zernio_post_id: string | null;
 /** Reglas FR-031 contra lo ya publicado o pendiente en esa cuenta. Devuelve avisos (y en inglés, regla 36); si se incumple, lanza. */
 function comprobarReglas(
   db: Database.Database,
-  a: { cuenta: { id: string; usuario: string }; version: { id: string; huella_dhash: string | null } | null; tipo: string; momento: Date; excluir: string | null },
+  a: { cuenta: { id: string; usuario: string }; version: { id: string; huella_dhash: string | null } | null; tipo: string; momento: Date; excluir: string | null; externas?: PublicacionDeCuenta[] },
 ): { avisos: string[]; avisos_en: string[] } {
   const todas = db
     .prepare(
-      `SELECT p.id, p.version_id, p.tipo, COALESCE(p.publicada_en, p.creado_en) AS cuando, v.huella_dhash AS huella
+      `SELECT p.id, p.version_id, p.tipo, COALESCE(p.publicada_en, p.creado_en) AS cuando, v.huella_dhash AS huella, p.al_feed_en AS al_feed
          FROM publicacion p LEFT JOIN version v ON v.id = p.version_id
         WHERE p.cuenta_social_id = ? AND p.estado IN ('pendiente','publicada') AND p.eliminado_en IS NULL`,
     )
-    .all(a.cuenta.id) as { id: string; version_id: string | null; tipo: string; cuando: string; huella: string | null }[];
+    .all(a.cuenta.id) as { id: string; version_id: string | null; tipo: string; cuando: string; huella: string | null; al_feed?: string | null }[];
+  // V2-FR-026: más lo que el central sabe de esa cuenta (otros clippers y equipos), sin contar dos veces lo que ya está aquí.
+  const locales = new Set(todas.map((p) => p.id));
+  for (const e of a.externas ?? []) {
+    if (locales.has(e.id)) continue;
+    todas.push({ id: e.id, version_id: null, tipo: e.tipo === "trial" ? "trial" : "normal", cuando: e.publicada_en, huella: e.huella_dhash });
+  }
   const previas = todas.filter((p) => p.id !== a.excluir);
   const t = a.momento.getTime();
   const avisos: string[] = [];
@@ -340,6 +571,15 @@ function comprobarReglas(
     if (hueco < MINUTOS_RECOMENDADOS && !avisos.length) {
       avisos.push(`Hay otra subida a @${a.cuenta.usuario} hace menos de ${MINUTOS_RECOMENDADOS} minutos: lo recomendable es dejar de ${MINUTOS_MINIMOS} a ${MINUTOS_RECOMENDADOS} minutos entre subidas.`);
       avisos_en.push(`There is another upload to @${a.cuenta.usuario} less than ${MINUTOS_RECOMENDADOS} minutes away: it is best to leave ${MINUTOS_MINIMOS} to ${MINUTOS_RECOMENDADOS} minutes between uploads.`);
+    }
+  }
+  if (a.tipo === "trial" && a.version) {
+    // V2-FR-027: la proporción de los últimos 30 días, contando el que se va a publicar. Solo avisa.
+    const desde = t - DIAS_PUBLICACIONES_EQUIPO * 24 * 60 * MIN;
+    const f = avisoFeed([...previas.filter((p) => new Date(p.cuando).getTime() >= desde).map((p) => ({ tipo: p.al_feed ? "feed" : p.tipo })), { tipo: "trial" }]);
+    if (f.aviso) {
+      avisos.push(`@${a.cuenta.usuario} tendrá ${f.trials} Trial Reels por ${f.feed} reel${f.feed === 1 ? "" : "es"} de feed en 30 días (lo sano es no pasar de ${TRIALS_POR_FEED} por cada uno). Pasa algún ganador al feed.`);
+      avisos_en.push(`@${a.cuenta.usuario} will have ${f.trials} Trial Reels for ${f.feed} feed reel${f.feed === 1 ? "" : "s"} in 30 days (it is healthy not to go over ${TRIALS_POR_FEED} for each one). Move a winner to the feed.`);
     }
   }
   return { avisos, avisos_en };
@@ -458,9 +698,13 @@ export async function publicar(
   db: Database.Database,
   ids: { marca_id: string; persona_id: string },
   p: Preparada,
-  opciones: { fetch?: Fetch; simular?: boolean; seguir?: (id: string) => void } = {},
+  opciones: { fetch?: Fetch; simular?: boolean; seguir?: (id: string) => void; tokenCentral?: string | null } = {},
 ): Promise<PublicacionHecha> {
-  const hecha = await publicarEnZernio(db, ids, p, opciones);
+  // V2-FR-026: justo antes de escribir, lo que el central sabe de esa cuenta (también desde un encargo).
+  const equipo = await publicacionesDelEquipo(db, p.pedido.cuenta_social_id, { tokenCentral: opciones.tokenCentral });
+  const hecha = await publicarEnZernio(db, ids, p, { ...opciones, externas: equipo.externas });
+  hecha.avisos.push(...equipo.avisos);
+  hecha.avisos_en.push(...equipo.avisos_en);
   // v2 (B4): en modo central, la publicación (y su evento «subido») van a la bandeja del central. En modo local, nada.
   if (hecha.estado === "publicada") alQuedarPublicada(db, hecha.id);
   return hecha;
@@ -470,7 +714,7 @@ async function publicarEnZernio(
   db: Database.Database,
   ids: { marca_id: string; persona_id: string },
   p: Preparada,
-  opciones: { fetch?: Fetch; simular?: boolean; seguir?: (id: string) => void },
+  opciones: { fetch?: Fetch; simular?: boolean; seguir?: (id: string) => void; externas: PublicacionDeCuenta[] },
 ): Promise<PublicacionHecha> {
   const simular = opciones.simular ?? simulando();
   // R3-11 (hallazgo 2): si Zernio la deja en curso, se consulta a los pocos segundos (en segundo plano, nunca lanza).
@@ -507,11 +751,11 @@ async function publicarEnZernio(
         db.prepare("UPDATE publicacion SET estado = 'publicada', zernio_post_id = ?, publicada_en = ?, error_id = NULL, actualizado_en = ? WHERE id = ?").run(hallada._id, cuando, ahoraIso(), id);
         return { id, estado: "publicada", tipo: p.pedido.tipo, version_id: p.pedido.version_id, carrusel_id: p.pedido.carrusel_id, cuenta_social_id: p.pedido.cuenta_social_id, zernio_post_id: hallada._id, url: hallada.platforms?.find((x) => x.platformPostUrl)?.platformPostUrl ?? null, publicada_en: cuando, avisos: [], avisos_en: [] };
       }
-      volverAComprobarReglas(db, p);
+      volverAComprobarReglas(db, p, opciones.externas);
       // actualizado_en = el último envío: desde ahí cuentan los plazos de resolverDudosas.
       db.prepare("UPDATE publicacion SET estado = 'pendiente', error_id = NULL, publicada_en = ?, texto = ?, actualizado_en = ? WHERE id = ?").run(p.pedido.programada_para, p.pedido.texto, ahoraIso(), id);
     } else {
-      volverAComprobarReglas(db, p);
+      volverAComprobarReglas(db, p, opciones.externas);
       const ahora = ahoraIso();
       db.prepare(
         `INSERT INTO publicacion (id, marca_id, persona_id, version_id, carrusel_id, cuenta_social_id, tipo, estado, publicada_en, texto, creado_en, actualizado_en)
@@ -585,6 +829,8 @@ async function publicarEnZernio(
         texto: p.pedido.texto,
         ...medios,
         trial: p.pedido.tipo === "trial" ? "MANUAL" : null,
+        plataforma: p.red,
+        titulo: p.titulo ?? undefined,
         claveIdempotencia: id, // el mismo id en cada reintento: Zernio no la duplica
         programadaPara: p.pedido.programada_para ?? undefined,
       });
@@ -708,13 +954,14 @@ function creadoEn(db: Database.Database, id: string): string {
  * haber una espera (la copia con ubicación, o buscar el duplicado en Zernio en un reintento) y otra subida a la misma
  * cuenta ha podido colarse. Lanza el mismo 409 que la vista previa.
  */
-function volverAComprobarReglas(db: Database.Database, p: Preparada): void {
+function volverAComprobarReglas(db: Database.Database, p: Preparada, externas: PublicacionDeCuenta[]): void {
   comprobarReglas(db, {
     cuenta: { id: p.pedido.cuenta_social_id, usuario: p.usuario },
     version: p.pedido.version_id ? { id: p.pedido.version_id, huella_dhash: p.huella } : null,
     tipo: p.pedido.tipo,
     momento: p.pedido.programada_para ? new Date(p.pedido.programada_para) : new Date(),
     excluir: p.pedido.reintentar_id,
+    externas,
   });
 }
 

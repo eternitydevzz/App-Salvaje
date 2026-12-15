@@ -28,6 +28,22 @@ function encargo(tipo: "publicar" | "crear_versiones", d: Record<string, unknown
 }
 const enCentral = (id: string) => doble.tabla("encargo").get(id)!;
 
+/** Anota el nombre de cada `rpc` al central (el doble solo lleva la cuenta total). */
+function contarRpcs(): string[] {
+  const nombres: string[] = [];
+  const original = doble.clienteCon.bind(doble);
+  doble.clienteCon = (t) => {
+    const c = original(t) as unknown as { rpc: (n: string, ...r: unknown[]) => Promise<unknown> };
+    const rpc = c.rpc;
+    c.rpc = (n, ...r) => {
+      nombres.push(n);
+      return rpc(n, ...r);
+    };
+    return c as unknown as ReturnType<typeof original>;
+  };
+  return nombres;
+}
+
 beforeEach(async () => {
   ({ db, datos } = prepararApp());
   activarModoCentral();
@@ -90,9 +106,12 @@ describe("atenderEncargos · publicar", () => {
   it("nunca se atienden dos a la vez: la segunda llamada mientras corre la primera no toma nada", async () => {
     const { version } = crearVersion(db, datos, ids);
     encargo("publicar", { version_id: version, cuenta_social_id: cuenta, tipo: "trial" });
+    // Solo cuentan las tomas: publicar() también llama a `publicaciones_de_cuenta` (A5) y eso no es tomar encargos.
+    const rpcs = contarRpcs();
     const [a, b] = await Promise.all([atenderEncargos(db, token), atenderEncargos(db, token)]);
     expect([a, b].sort()).toEqual([0, 1]);
-    expect(doble.llamadas.rpc).toBe(1);
+    expect(rpcs.filter((n) => n === "tomar_encargos")).toHaveLength(1);
+    expect(rpcs).toContain("publicaciones_de_cuenta");
   });
 
   it("con el central caído no toma nada y no lanza", async () => {

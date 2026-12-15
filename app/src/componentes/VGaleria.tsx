@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Clapperboard, Film, Layers, Loader, Palette, Scissors, Search, Send } from "lucide-react";
 import { useIdioma } from "./Idioma";
 import { VTarjetaVideo, useReducirMovimiento } from "./VTarjetaVideo";
+import { BotonEnviarRevision } from "./RevEnvio";
 import {
   FILTROS_GALERIA,
   ORDENES_GALERIA,
@@ -98,6 +99,8 @@ export function VGaleria({ galeria, alAbrir }: { galeria: BrutoGaleria[]; alAbri
         <div className="fila mb-3.5">
           <h2 id="v2-tus-clips" className="titulo-seccion">{t("v2.tus_clips")}</h2>
           <span className="sp" />
+          {/* F4a: solo en modo central, para quien edita pero aún no publica directo (clipper en prueba). */}
+          <BotonEnviarRevision galeria={galeria} />
           <span className="sub">{t("v2.pista")}</span>
         </div>
         {vista.length === 0 ? (

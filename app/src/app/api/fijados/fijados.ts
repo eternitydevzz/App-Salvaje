@@ -14,7 +14,7 @@ import { nuevoId } from "@/lib/ulid";
 import { ahoraIso } from "@/lib/fechas";
 import { puede } from "@/lib/permisos";
 import { leerSecreto, simulando } from "@/lib/conexiones";
-import { exigirClaveZernio } from "@/lib/publicaciones";
+import { exigirClaveZernio, comprobarPublicarDirectoDePersona, publicarImagenSuelta } from "@/lib/publicaciones";
 import { registrarError } from "@/lib/registro";
 import { crearClienteZernio } from "@/integraciones/zernio/cliente";
 import { ErrorIntegracion } from "@/integraciones/comun/http";
@@ -74,12 +74,19 @@ function publico(f: FilaFijado): FijadoPublico {
 const sinPermiso = () =>
   new ErrorApiLocal("sin_permiso", "Tu rol en este cliente no puede hacer esto.", 403, { mensaje_en: "Your role in this client cannot do this." });
 
-/** Modo central: el rol del cliente activo manda (la barrera que vale es la RLS). Modo local y claves de CLI: como la v1. */
-function exigir(ctx: Contexto, accion: "editar" | "publicar"): void {
+/** Editar en modo central: el rol del cliente activo manda. Modo local y claves de CLI: como la v1. */
+function exigirEditar(ctx: Contexto): void {
   if (ctx.rol_central === null) return;
-  // Publicar: el clipper solo tras el check. La app aún no sabe `en_prueba` en local (lo trae A1 al releer la sesión):
-  // aquí se deja pasar al clipper y la RLS del central decide.
-  if (!puede(ctx.rol_central, accion, { enPrueba: false })) throw sinPermiso();
+  if (!puede(ctx.rol_central, "editar")) throw sinPermiso();
+}
+
+/**
+ * Publicar (B7): en modo central, un clipper solo tras el check (403 en_prueba, «Envíalo a revisión»), también con su
+ * clave de CLI. `en_prueba` sale del central o de `sesion_central` (A1). Modo local: como la v1.
+ */
+async function exigirPublicar(ctx: Contexto): Promise<void> {
+  if (ctx.rol_central === null && ctx.quien === "persona") return;
+  await comprobarPublicarDirectoDePersona(ctx.db, ctx.persona_id, ctx.marca_id, ctx.rol_central);
 }
 
 /** Mensajes en inglés de los errores del motor que puede ver la persona (regla 41). */
@@ -111,7 +118,7 @@ const invalido = (es: string, en: string, campo: string) => new ErrorApiLocal("d
 
 /** POST /api/fijados (multipart): frases, canal (opcional) y `archivo` (foto) o `bruto_id` + `segundo`. */
 export async function generarFijados(ctx: Contexto, form: FormData): Promise<{ trabajo_id: string; fijados: FijadoPublico[] }> {
-  exigir(ctx, "editar");
+  exigirEditar(ctx);
   const { db, marca_id, persona_id } = ctx;
   const frasesCrudas = form.get("frases");
   const frases = lineasDelBloc(typeof frasesCrudas === "string" ? frasesCrudas : "");
@@ -190,7 +197,7 @@ export async function generarFijados(ctx: Contexto, form: FormData): Promise<{ t
 
 /** POST /api/fijados/publicar { ids, cuenta_social_id, confirmar: true }: cada fijado, una imagen suelta en el feed. */
 export async function publicarFijados(ctx: Contexto, cuerpo: Record<string, unknown>): Promise<{ fijados: FijadoPublico[]; aviso_fijar: string; aviso_fijar_en: string }> {
-  exigir(ctx, "publicar");
+  await exigirPublicar(ctx);
   const { db, marca_id, persona_id } = ctx;
   if (cuerpo.confirmar !== true) {
     throw new ErrorApiLocal("confirmacion_requerida", "Confirma que quieres publicar (confirmar: true).", 400, { mensaje_en: "Confirm that you want to publish (confirmar: true).", campo: "confirmar" });
@@ -228,8 +235,7 @@ export async function publicarFijados(ctx: Contexto, cuerpo: Record<string, unkn
     };
     try {
       const ruta = archivoFijado(db, marca_id, f.id);
-      const url = await zernio.subirImagen({ nombre: `${f.id}.jpg`, tipo: "image/jpeg", datos: fs.readFileSync(ruta) });
-      const r = await zernio.crearPublicacion({ cuentaId: cuenta.zernio_cuenta_id, texto: f.frase, imagenes: [url], trial: null, claveIdempotencia: f.id });
+      const r = await publicarImagenSuelta(zernio, { cuentaId: cuenta.zernio_cuenta_id, texto: f.frase, nombre: `${f.id}.jpg`, datos: fs.readFileSync(ruta), claveIdempotencia: f.id });
       if (r.estado === "fallida" || r.duplicado) {
         fallar(r.duplicado ? "Zernio dice que esta imagen ya estaba en la cuenta (409)." : `Zernio no pudo publicar: ${r.errores.join("; ")}`);
         continue;

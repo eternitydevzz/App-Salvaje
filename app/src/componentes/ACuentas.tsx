@@ -1,17 +1,29 @@
 "use client";
 // Pantalla Cuentas (A1): las cuentas propias de Instagram que publican por Zernio. Lista y alta (GET/POST /api/cuentas).
 // B2 (regla 20): ubicación de la marca, ubicación propia de cada cuenta y alta de ubicaciones.
+// v2 · F3a (modo central, maqueta V.cuentas): las 4 redes con pestañas, clipper asignado, compartir y ubicación por
+// cuenta o global. Lo que enseña cada rol sale de puede(); la barrera de verdad es la RLS del central.
 import { useState } from "react";
+import type { ClaveTexto } from "@/i18n/textos";
+import { puede } from "@/lib/permisos";
+import type { Rol } from "@/lib/central/tipos";
 import { llamar } from "@/lib/llamar";
 import { cuerpoCuenta, cuerpoUbicacion, textoUbicacion, ubicacionElegida, type CamposUbicacion } from "@/lib/cuentas-ui";
 import { UsuarioPartible } from "@/lib/cortes-usuario";
-import { MapPin, Plug, Plus } from "lucide-react";
+import { Eye, MapPin, Plug, Plus, Share2 } from "lucide-react";
 import { AvisoFallo } from "./Estados";
 import { Esqueleto } from "./Logs";
 import { useCarga } from "./useCarga";
 import { useIdioma } from "./Idioma";
 
-interface Cuenta { id: string; red: "instagram"; usuario: string; zernio_cuenta_id: string | null; estado: "activa" | "pausada" | "desconectada"; ubicacion_id: string | null }
+type Red = "instagram" | "tiktok" | "youtube" | "facebook";
+interface Cuenta { id: string; red: Red; usuario: string; zernio_cuenta_id: string | null; estado: "activa" | "pausada" | "desconectada"; ubicacion_id: string | null; clipper_id?: string | null; compartida?: boolean }
+/** Lo que GET /api/cuentas añade en modo central. */
+interface DatosCentral { rol: Rol | null; yo?: string; ubicacion_modo: "por_cuenta" | "global"; clippers: { id: string; nombre: string }[] }
+
+const REDES: Red[] = ["instagram", "tiktok", "youtube", "facebook"];
+/** Clase del distintivo de cada red (`.red.ig` … en globals.css, como la maqueta). */
+const SIGLA: Record<Red, string> = { instagram: "ig", tiktok: "tt", youtube: "yt", facebook: "fb" };
 interface Ubicacion { id: string; ciudad: string; estado: string | null; pais: string; codigo: string | null; latitud: number; longitud: number }
 
 /** Etiqueta de campo como `label.et` de la maqueta (12 px, seminegrita, texto-2). */
@@ -21,7 +33,7 @@ const CAMPOS_VACIOS: CamposUbicacion = { ciudad: "", estado: "", pais: "", codig
 
 export function ACuentas() {
   const { t } = useIdioma();
-  const cuentas = useCarga<{ cuentas: Cuenta[] }>("/api/cuentas");
+  const cuentas = useCarga<{ cuentas: Cuenta[]; central?: DatosCentral }>("/api/cuentas");
   const [usuario, setUsuario] = useState("");
   const [zernio, setZernio] = useState("");
   const [guardando, setGuardando] = useState(false);
@@ -90,13 +102,32 @@ export function ACuentas() {
     </label>
   );
 
+  const central = cuentas.carga.cargando ? undefined : cuentas.carga.datos?.central;
+  const soloLectura = !!central && !puede(central.rol, "conectar_cuentas_propias");
+
   return (
     <section className="entra flex flex-col gap-4" aria-labelledby="titulo-pantalla">
       <div>
         {/* El título se ve en la cabecera azul: aquí solo para lectores de pantalla. */}
         <h1 id="titulo-pantalla" className="sr-only">{t("a.cue_titulo")}</h1>
-        <p className="sub">{t("a.cue_sub")}</p>
+        <p className="sub">{t(central ? "v2.f3a.sub" : "a.cue_sub")}</p>
       </div>
+
+      {central ? (
+        <CuentasCentral
+          cuentas={lista}
+          central={central}
+          soloLectura={soloLectura}
+          opciones={opciones}
+          ubicaciones={ubis}
+          alAvisar={(f, h) => {
+            setFallo(f);
+            setHecha(h);
+          }}
+          recargar={cuentas.recargar}
+        />
+      ) : (
+      <>
 
       <div className="vidrio tarjeta">
         <h2 className="mb-2 text-base font-bold">{t("a.cue_lista")}</h2>
@@ -200,6 +231,10 @@ export function ACuentas() {
           </div>
         </form>
       </div>
+      </>
+      )}
+
+      {!soloLectura && (
 
       <div className="vidrio tarjeta">
         <h2 className="mb-1 flex items-center gap-2 text-base font-bold"><MapPin />{t("a.cue_ubi_titulo")}</h2>
@@ -236,9 +271,242 @@ export function ACuentas() {
           </form>
         </div>
       </div>
+      )}
 
       {fallo && <p role="alert" className="aviso-caja [overflow-wrap:anywhere]">{fallo}</p>}
       {hecha && <p role="status" className="aviso-caja info">{hecha}</p>}
     </section>
+  );
+}
+
+/** Modo central (F3a): tabla con pestañas por red, asignar, compartir, ubicación por cuenta o global, y alta de las 4 redes. */
+function CuentasCentral({
+  cuentas,
+  central,
+  soloLectura,
+  opciones,
+  ubicaciones,
+  alAvisar,
+  recargar,
+}: {
+  cuentas: Cuenta[];
+  central: DatosCentral;
+  soloLectura: boolean;
+  opciones: React.ReactNode;
+  ubicaciones: Ubicacion[];
+  alAvisar: (fallo: string | null, hecha: string | null) => void;
+  recargar: () => void;
+}) {
+  const { t } = useIdioma();
+  const [filtro, setFiltro] = useState<Red | null>(null);
+  const [red, setRed] = useState<Red>("instagram");
+  const [usuario, setUsuario] = useState("");
+  const [zernio, setZernio] = useState("");
+  const [clipper, setClipper] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [zernioDe, setZernioDe] = useState<Record<string, string>>({});
+  const gestiona = !soloLectura && puede(central.rol, "conectar_cuentas");
+  const nombres = new Map(central.clippers.map((c) => [c.id, c.nombre]));
+  const visibles = filtro ? cuentas.filter((c) => c.red === filtro) : cuentas;
+  // Quien conecta cuentas cambia cualquiera; el clipper, solo las suyas (como la RLS del central).
+  const editable = (c: Cuenta) => !soloLectura && (gestiona || (!!central.yo && c.clipper_id === central.yo));
+  const mensaje = (r: { error: { codigo: string; mensaje: string } }) => (r.error.codigo === "error_red" ? t("app.error_red") : r.error.mensaje);
+  const redTexto = (r: Red) => t(`v2.f3a.red_${r}` as ClaveTexto);
+  const textoDe = (id: string | null) => {
+    const u = id ? ubicaciones.find((x) => x.id === id) : undefined;
+    return u ? textoUbicacion(u) : null;
+  };
+
+  async function cambiar(c: Cuenta, cuerpo: Record<string, unknown>, hecha: string) {
+    alAvisar(null, null);
+    const r = await llamar(`/api/cuentas/${c.id}`, { metodo: "PUT", cuerpo });
+    if (r.error) return alAvisar(mensaje(r), null);
+    alAvisar(null, hecha);
+    recargar();
+  }
+
+  async function conectar(e: React.FormEvent) {
+    e.preventDefault();
+    setGuardando(true);
+    alAvisar(null, null);
+    const cuerpo: Record<string, unknown> = { red, usuario: usuario.trim() };
+    if (zernio.trim()) cuerpo.zernio_cuenta_id = zernio.trim();
+    if (gestiona && clipper) cuerpo.clipper_id = clipper;
+    const r = await llamar<{ cuenta: Cuenta }>("/api/cuentas", { metodo: "POST", cuerpo });
+    setGuardando(false);
+    if (r.error) return alAvisar(mensaje(r), null);
+    alAvisar(null, t("v2.f3a.hecha", { usuario: r.datos.cuenta.usuario }));
+    setUsuario("");
+    setZernio("");
+    recargar();
+  }
+
+  return (
+    <>
+      {soloLectura && (
+        <div className="aviso-ro">
+          <Eye />
+          {t("v2.f3a.solo_lectura")}
+        </div>
+      )}
+      <div className="fila">
+        <div className="pestanas" role="group" aria-label={t("v2.f3a.filtro")} data-filtro-red>
+          {[null, ...REDES].map((r) => (
+            <button key={r ?? "todas"} type="button" aria-pressed={filtro === r} className={filtro === r ? "on" : undefined} onClick={() => setFiltro(r)}>
+              {r ? redTexto(r) : t("v2.f3a.todas")}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="vidrio tarjeta">
+        {visibles.length === 0 ? (
+          <p className="vacio">{t(filtro ? "v2.f3a.vacio_red" : "v2.f3a.vacio")}</p>
+        ) : (
+          <div className="relative overflow-x-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t("v2.f3a.col_cuenta")}</th>
+                  <th scope="col">{t("v2.f3a.col_clipper")}</th>
+                  <th scope="col">{t("v2.f3a.col_ubicacion")}</th>
+                  <th scope="col">{t("v2.f3a.col_estado")}</th>
+                  {!soloLectura && <th scope="col"><span className="sr-only">{t("v2.f3a.col_acciones")}</span></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {visibles.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <span className="flex items-center gap-2">
+                        <span className={`red ${SIGLA[c.red]} flex-none`} role="img" aria-label={redTexto(c.red)} title={redTexto(c.red)}>{SIGLA[c.red].toUpperCase()}</span>
+                        <b className="min-w-0 [overflow-wrap:break-word]">@<UsuarioPartible usuario={c.usuario} /></b>
+                        {c.compartida && <span className="chip gris">{t("v2.f3a.compartida")}</span>}
+                      </span>
+                      {!c.zernio_cuenta_id &&
+                        (editable(c) ? (
+                          <form
+                            className="mt-2 flex gap-2"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void cambiar(c, { zernio_cuenta_id: (zernioDe[c.id] ?? "").trim() }, t("v2.f3a.zernio_hecho"));
+                            }}
+                          >
+                            <input
+                              aria-label={t("v2.f3a.zernio_de", { usuario: c.usuario })}
+                              placeholder={t("a.cue_sin_zernio")}
+                              value={zernioDe[c.id] ?? ""}
+                              onChange={(e) => setZernioDe({ ...zernioDe, [c.id]: e.target.value })}
+                              maxLength={100}
+                              autoComplete="off"
+                              spellCheck={false}
+                              className="!py-1.5"
+                            />
+                            <button type="submit" className="btn btn-borde btn-peq" disabled={!(zernioDe[c.id] ?? "").trim()}>{t("v2.f3a.zernio_guardar")}</button>
+                          </form>
+                        ) : (
+                          <span className="mt-1 block"><span className="chip aviso !whitespace-normal">{t("a.cue_sin_zernio")}</span></span>
+                        ))}
+                    </td>
+                    <td>
+                      {gestiona ? (
+                        <select
+                          data-asignar
+                          aria-label={t("v2.f3a.clipper_de", { usuario: c.usuario })}
+                          value={c.clipper_id ?? ""}
+                          onChange={(e) => void cambiar(c, { clipper_id: e.target.value || null }, t("v2.f3a.asignada_hecha"))}
+                          className="max-w-full !py-2"
+                        >
+                          <option value="">{t("v2.f3a.sin_asignar")}</option>
+                          {central.clippers.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+                        </select>
+                      ) : (
+                        <span>{c.clipper_id ? (nombres.get(c.clipper_id) ?? "—") : t("v2.f3a.sin_asignar")}</span>
+                      )}
+                    </td>
+                    {central.ubicacion_modo === "global" ? (
+                      <td className="sub" data-ubicacion-global>{t("v2.f3a.ubi_global")}</td>
+                    ) : (
+                      <td className="min-w-[180px]">
+                        {editable(c) ? (
+                          <select
+                            data-ubicacion
+                            aria-label={t("a.cue_ubi_de_cuenta", { usuario: c.usuario })}
+                            value={c.ubicacion_id ?? ""}
+                            onChange={(e) => void cambiar(c, { ubicacion_id: ubicacionElegida(e.target.value) }, t("a.cue_ubi_titulo"))}
+                            className="max-w-full !py-2"
+                          >
+                            <option value="">{t("a.cue_ubi_usar_marca")}</option>
+                            {opciones}
+                          </select>
+                        ) : (
+                          <span className="sub">{textoDe(c.ubicacion_id) ?? t("a.cue_ubi_usar_marca")}</span>
+                        )}
+                      </td>
+                    )}
+                    <td><span className={`chip ${c.estado === "activa" ? "ok" : "aviso"}`}>{t(`a.cue_estado_${c.estado}`)}</span></td>
+                    {!soloLectura && (
+                      <td>
+                        {editable(c) && (
+                          <button
+                            type="button"
+                            data-compartir
+                            className="btn btn-borde btn-peq whitespace-nowrap"
+                            onClick={() => void cambiar(c, { compartida: !c.compartida }, t(c.compartida ? "v2.f3a.no_compartida_hecha" : "v2.f3a.compartida_hecha"))}
+                          >
+                            <Share2 />
+                            {t(c.compartida ? "v2.f3a.dejar_compartir" : "v2.f3a.compartir")}
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="sub mt-3">{t("v2.f3a.ubi_ayuda")}</p>
+      </div>
+
+      {!soloLectura && (
+        <div className="vidrio tarjeta">
+          <h2 className="mb-1 flex items-center gap-2 text-base font-bold"><Plug />{t("v2.f3a.conectar")}</h2>
+          <p className="sub mb-3">{t("v2.f3a.conectar_sub")}</p>
+          <form className="flex flex-col gap-3" onSubmit={(e) => void conectar(e)}>
+            <div className="rejilla g2 !gap-3">
+              <label className="flex flex-col gap-1.5">
+                <span className={ET}>{t("v2.f3a.red")}</span>
+                <select name="red" value={red} onChange={(e) => setRed(e.target.value as Red)}>
+                  {REDES.map((r) => <option key={r} value={r}>{redTexto(r)}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className={ET}>{t("v2.f3a.usuario")}</span>
+                <input value={usuario} onChange={(e) => setUsuario(e.target.value)} required maxLength={51} autoComplete="off" spellCheck={false} aria-describedby="ayuda-usuario-v2" />
+                <span id="ayuda-usuario-v2" className="sub">{t("v2.f3a.usuario_ayuda")}</span>
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className={ET}>{t("a.cue_zernio")}</span>
+                <input value={zernio} onChange={(e) => setZernio(e.target.value)} maxLength={100} autoComplete="off" spellCheck={false} />
+              </label>
+              {gestiona && (
+                <label className="flex flex-col gap-1.5">
+                  <span className={ET}>{t("v2.f3a.asignar")}</span>
+                  <select name="clipper" value={clipper} onChange={(e) => setClipper(e.target.value)}>
+                    <option value="">{t("v2.f3a.sin_asignar")}</option>
+                    {central.clippers.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+            <div className="fila">
+              <span className="sp" />
+              <button type="submit" className="btn btn-primario" disabled={guardando || !usuario.trim()}><Plug />{guardando ? t("a.cue_guardando") : t("v2.f3a.conectar")}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
   );
 }

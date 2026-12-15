@@ -1,0 +1,20 @@
+{
+  "_origen": "Construida a partir de crear-post.json (forma del 201 de POST /v1/posts) cambiando la plataforma a youtube para el modo simulado (F4b, 15 dic 2026). NO es una respuesta real: la forma por plataforma NO está verificada.",
+  "status": 201,
+  "cuerpo": {
+    "message": "Post published successfully",
+    "post": {
+      "_id": "65f1c0a9e2b5af0012ab3you",
+      "content": "Texto de prueba",
+      "status": "published",
+      "platforms": [
+        {
+          "platform": "youtube",
+          "accountId": "66b2e19d8c3f5a7e9d0b1c2d",
+          "status": "published",
+          "platformPostUrl": "https://www.youtube.com/shorts/AbCdEfGhIjK"
+        }
+      ]
+    }
+  }
+}

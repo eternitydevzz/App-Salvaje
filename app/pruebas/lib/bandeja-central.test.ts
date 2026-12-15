@@ -136,11 +136,20 @@ describe("modo central", () => {
     expect(bandeja()).toMatchObject([{ tabla: "error_app", intentos: 1 }]);
   });
 
+  /** mateo con el check (ya no en prueba): en el central y en lo último que sabe la sesión local. */
+  const darCheck = () => {
+    doble.tabla("membresia").get(`m-${MATEO.id}-${ID_HUGO}`)!.en_prueba = false;
+    db.prepare("UPDATE sesion_central SET en_prueba = 0").run();
+  };
+  const pedirVistaPrevia = (cuenta: string, version: string) =>
+    previa.POST(peticion("POST", "/api/publicaciones/vista-previa", { cookie, cuerpo: { version_id: version, cuenta_social_id: cuenta, tipo: "trial" } }));
+
   it("publicar con el central caído sigue funcionando en local; la publicación y su evento «subido» quedan en la bandeja", async () => {
+    darCheck();
     doble.caido = true;
     const cuenta = crearCuenta(db, ids);
     const { version, clip } = crearVersion(db, datos, ids);
-    const p = await previa.POST(peticion("POST", "/api/publicaciones/vista-previa", { cookie, cuerpo: { version_id: version, cuenta_social_id: cuenta, tipo: "trial" } }));
+    const p = await pedirVistaPrevia(cuenta, version);
     expect(p.status).toBe(200);
     const r = await publicarRuta.POST(peticion("POST", "/api/publicaciones", { cookie, cuerpo: { confirmar: true, token_confirmacion: (await p.json()).token_confirmacion } }));
     expect(r.status).toBe(201);
@@ -158,6 +167,28 @@ describe("modo central", () => {
     await vaciarBandeja(db, await token());
     expect(doble.filas("publicacion")).toHaveLength(1);
     expect(doble.filas("evento_clip")).toHaveLength(1);
+  });
+
+  it("en prueba y con el central caído no publica directo: 403 en_prueba con lo guardado en la sesión", async () => {
+    db.prepare("UPDATE sesion_central SET en_prueba = 1").run();
+    doble.caido = true;
+    const cuenta = crearCuenta(db, ids);
+    const { version } = crearVersion(db, datos, ids);
+    const p = await pedirVistaPrevia(cuenta, version);
+    expect(p.status).toBe(403);
+    expect((await p.json()).error.codigo).toBe("en_prueba");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM publicacion").get()).toEqual({ n: 0 });
+  });
+
+  it("clipper con el central caído y sin nada guardado de en_prueba: 503 sin_conexion (no publica a ciegas)", async () => {
+    db.prepare("UPDATE sesion_central SET en_prueba = NULL").run();
+    doble.caido = true;
+    const cuenta = crearCuenta(db, ids);
+    const { version } = crearVersion(db, datos, ids);
+    const p = await pedirVistaPrevia(cuenta, version);
+    expect(p.status).toBe(503);
+    expect((await p.json()).error.codigo).toBe("sin_conexion");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM publicacion").get()).toEqual({ n: 0 });
   });
 
   it("al terminar una pasada de versiones se encola un evento «editado» del clip (id = el del trabajo)", async () => {

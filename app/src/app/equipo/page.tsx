@@ -1,6 +1,11 @@
 import { Pantalla } from "@/componentes/Pantalla";
+import { PantallaEquipo } from "@/componentes/EqEquipo";
 
-// Reserva de la oleada 2 (Tarea 0): la pantalla de verdad la construye su agente. Solo en modo central sale en el menú.
+// F2 (oleada 2): Equipo y roles, solo en modo central (quien puede invitar; la ruta lo comprueba).
 export default function PaginaEquipo() {
-  return <Pantalla titulo="v2.nav.equipo" />;
+  return (
+    <Pantalla titulo="v2.nav.equipo">
+      <PantallaEquipo />
+    </Pantalla>
+  );
 }

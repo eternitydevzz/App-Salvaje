@@ -18,6 +18,8 @@ export const ACCIONES = [
   "ver_logs",
   "crear_claves",
   "ajustes_globales",
+  "ver_formacion",
+  "crear_lecciones",
 ] as const;
 export type Accion = (typeof ACCIONES)[number];
 
@@ -40,6 +42,8 @@ const TABLA: Record<Accion, readonly Rol[]> = {
   ver_logs: ["superadmin", "admin"],
   crear_claves: ["superadmin"],
   ajustes_globales: ["superadmin"],
+  ver_formacion: ["superadmin", "admin", "admin_clippers", "clipper"], // F9: quien tiene «Formación» en el menú de la maqueta v2
+  crear_lecciones: ["superadmin", "admin", "admin_clippers"], // F9 (V2-FR-070): «Nueva lección»
 };
 
 /** ¿Puede este rol hacer esto? Sin rol (sin cliente elegido), nada. El clipper publica solo con `enPrueba === false`. */

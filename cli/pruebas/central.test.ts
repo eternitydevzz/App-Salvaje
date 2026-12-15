@@ -1,0 +1,145 @@
+// F6 · `mclips login --clave mc_live_… --central <url>` y las acciones contra el MCP remoto del central (V2-FR-053).
+// Con un fetch falso. Sin login guardado, mclips sigue hablando con la app local (v1) igual que antes.
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ejecutarCli } from '../src/cli.ts';
+
+const CLAVE = 'mc_live_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789wXyZ';
+const CENTRAL = 'http://127.0.0.1:54321';
+
+interface Llamada {
+  url: string;
+  cabeceras: Record<string, string>;
+  cuerpo: { method: string; params?: { name?: string; arguments?: Record<string, unknown> } } | null;
+}
+
+let carpeta: string;
+beforeEach(() => {
+  carpeta = mkdtempSync(path.join(tmpdir(), 'mclips-central-'));
+});
+afterEach(() => rmSync(carpeta, { recursive: true, force: true }));
+
+type Responder = (l: Llamada) => { estado?: number; cuerpo: unknown };
+
+const resultado = (text: string, structuredContent: unknown, isError = false) => ({
+  cuerpo: { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }], structuredContent, ...(isError ? { isError: true } : {}) } },
+});
+
+async function correr(argv: string[], responder: Responder = () => resultado('ok', {}), env: Record<string, string> = {}) {
+  const llamadas: Llamada[] = [];
+  const f = async (url: string, init?: RequestInit) => {
+    const cabeceras: Record<string, string> = {};
+    new Headers(init?.headers).forEach((v, k) => (cabeceras[k] = v));
+    const l: Llamada = { url, cabeceras, cuerpo: init?.body ? JSON.parse(String(init.body)) : null };
+    llamadas.push(l);
+    const r = responder(l);
+    return new Response(JSON.stringify(r.cuerpo), { status: r.estado ?? 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  let salida = '';
+  let errores = '';
+  const codigo = await ejecutarCli(argv, { env: { MCLIPS_CONFIG_DIR: carpeta, ...env }, fetch: f, salida: (t) => (salida += t), error: (t) => (errores += t) });
+  return { codigo, salida, errores, llamadas };
+}
+
+const archivo = () => path.join(carpeta, 'central.json');
+
+describe('mclips login --clave', () => {
+  it('comprueba la clave contra /functions/v1/mcp, la guarda solo para ti (600) y no la imprime', async () => {
+    const r = await correr(['login', '--clave', CLAVE, '--central', CENTRAL], () =>
+      resultado('Hugo · Digital Guidance', { clientes: [{ id: 'J', nombre: 'Hugo · Digital Guidance', rol: 'director' }] }),
+    );
+    expect(r.codigo).toBe(0);
+    expect(r.llamadas[0].url).toBe(`${CENTRAL}/functions/v1/mcp`);
+    expect(r.llamadas[0].cabeceras.authorization).toBe(`Bearer ${CLAVE}`);
+    expect(r.llamadas[0].cabeceras['x-mclips-quien']).toBe('claude_cli');
+    expect(r.llamadas[0].cuerpo).toMatchObject({ method: 'tools/call', params: { name: 'clientes' } });
+    expect(JSON.parse(readFileSync(archivo(), 'utf8'))).toEqual({ central: CENTRAL, clave: CLAVE });
+    expect(statSync(archivo()).mode & 0o777).toBe(0o600);
+    expect(r.salida + r.errores).not.toContain(CLAVE);
+    expect(r.salida).toContain('mc_live_••••wXyZ');
+    expect(r.salida).toContain('Hugo · Digital Guidance');
+  });
+
+  it('una clave que el central no deja entrar (401): no guarda nada', async () => {
+    const r = await correr(['login', '--clave', CLAVE, '--central', CENTRAL], () => ({ estado: 401, cuerpo: { error: { codigo: 'clave_revocada', mensaje: 'Esta clave está revocada.' } } }));
+    expect(r.codigo).toBe(1);
+    expect(r.errores).toContain('revocada');
+    expect(existsSync(archivo())).toBe(false);
+  });
+
+  it('sin mc_live_, o un central por http que no es este equipo: no llama a nadie', async () => {
+    expect((await correr(['login', '--clave', 'mclips_vieja', '--central', CENTRAL])).llamadas).toHaveLength(0);
+    const r = await correr(['login', '--clave', CLAVE, '--central', 'http://ejemplo.com']);
+    expect(r.codigo).toBe(2);
+    expect(r.errores).toContain('https');
+    expect(r.llamadas).toHaveLength(0);
+  });
+
+  it('la clave también puede venir de MCLIPS_CLAVE (así no queda en el historial)', async () => {
+    const r = await correr(['login', '--central', CENTRAL], () => resultado('', { clientes: [] }), { MCLIPS_CLAVE: CLAVE });
+    expect(r.codigo).toBe(0);
+    expect(JSON.parse(readFileSync(archivo(), 'utf8')).clave).toBe(CLAVE);
+  });
+});
+
+describe('con login de central', () => {
+  beforeEach(async () => {
+    await correr(['login', '--clave', CLAVE, '--central', CENTRAL], () => resultado('', { clientes: [] }));
+  });
+
+  it('mclips metricas --cliente hugo --dias 7 → herramienta metricas del MCP remoto', async () => {
+    const r = await correr(['metricas', '--cliente', 'hugo', '--dias', '7'], () => resultado('Hugo · últimos 7 días: 2 publicaciones, 2000 vistas', { vistas: 2000 }));
+    expect(r.codigo).toBe(0);
+    expect(r.llamadas[0].cuerpo).toMatchObject({ method: 'tools/call', params: { name: 'metricas', arguments: { cliente: 'hugo', dias: 7 } } });
+    expect(r.salida).toContain('2000 vistas');
+  });
+
+  it('--json saca structuredContent', async () => {
+    const r = await correr(['metricas', '--cliente', 'hugo', '--json'], () => resultado('x', { vistas: 5 }));
+    expect(JSON.parse(r.salida)).toEqual({ vistas: 5 });
+  });
+
+  it('publicar: sin --confirmar es vista previa; con --confirmar manda confirmar: true', async () => {
+    const r1 = await correr(['publicar', '--cliente', 'hugo', '--cuenta', 'C1', '--version', 'V1']);
+    expect(r1.llamadas[0].cuerpo!.params!.arguments).toEqual({ cliente: 'hugo', cuenta: 'C1', version: 'V1' });
+    const r2 = await correr(['publicar', '--cliente', 'hugo', '--cuenta', 'C1', '--version', 'V1', '--tipo', 'feed', '--confirmar']);
+    expect(r2.llamadas[0].cuerpo!.params!.arguments).toEqual({ cliente: 'hugo', cuenta: 'C1', version: 'V1', tipo: 'feed', confirmar: true });
+  });
+
+  it('versiones crear --bruto --estilo → crear_versiones', async () => {
+    const r = await correr(['versiones', 'crear', '--cliente', 'hugo', '--bruto', 'video.mp4', '--estilo', 'viral2']);
+    expect(r.llamadas[0].cuerpo!.params).toEqual({ name: 'crear_versiones', arguments: { cliente: 'hugo', bruto: 'video.mp4', estilo: 'viral2' } });
+  });
+
+  it('sin permiso: sale con 1 y lo dice por stderr', async () => {
+    const r = await correr(['publicar', '--cliente', 'hugo', '--cuenta', 'C1', '--version', 'V1', '--confirmar'], () =>
+      resultado('No tienes permiso para publicar con esta clave.', { error: { codigo: 'sin_permiso' } }, true),
+    );
+    expect(r.codigo).toBe(1);
+    expect(r.errores).toContain('No tienes permiso');
+  });
+
+  it('un comando que el central no tiene: lo dice y no llama', async () => {
+    const r = await correr(['clips']);
+    expect(r.codigo).toBe(2);
+    expect(r.errores).toContain('mclips logout');
+    expect(r.llamadas).toHaveLength(0);
+  });
+
+  it('mclips logout borra el login y mclips vuelve a la app local', async () => {
+    expect((await correr(['logout'])).codigo).toBe(0);
+    expect(existsSync(archivo())).toBe(false);
+    const r = await correr(['metricas', 'PUB1'], () => ({ cuerpo: { vistas: 1 } }), { MCLIPS_CLAVE: 'mclips_local_0123456789abcdef', MCLIPS_URL: 'http://127.0.0.1:4317' });
+    expect(r.llamadas[0].url).toContain('http://127.0.0.1:4317/api/metricas');
+  });
+});
+
+describe('sin login de central (modo local, v1)', () => {
+  it('mclips metricas <publicacion> sigue yendo a la app local', async () => {
+    const r = await correr(['metricas', 'PUB1'], () => ({ cuerpo: { vistas: 1 } }), { MCLIPS_CLAVE: 'mclips_local_0123456789abcdef', MCLIPS_URL: 'http://127.0.0.1:4317' });
+    expect(r.codigo).toBe(0);
+    expect(r.llamadas[0].url).toContain('http://127.0.0.1:4317/api/metricas');
+  });
+});

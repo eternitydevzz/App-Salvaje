@@ -16,6 +16,7 @@ import * as publicar from "@/app/api/fijados/publicar/route";
 import { ejecutarMotor, ErrorMotorApp, type PedidoMotor } from "@/lib/motores";
 import { vaciarBandeja } from "@/lib/central/bandeja";
 import { tokenCentralDe } from "@/lib/central/sesion-central";
+import { crearClaveCli } from "@/lib/claves-cli";
 
 vi.mock("@/lib/motores", async (importOriginal) => {
   const o = await importOriginal<typeof import("@/lib/motores")>();
@@ -237,5 +238,59 @@ describe("modo central (doble del central)", () => {
     const p = await publicar.POST(peticion("POST", "/api/fijados/publicar", { cookie: c, cuerpo: { ids: ["x"], cuenta_social_id: "y", confirmar: true } }));
     expect(p.status).toBe(403);
     expect(pedidos).toHaveLength(0);
+  });
+
+  // B7: un clipper publica solo «tras el check» (plan oleada 2 §5), también los fijados y también con su clave de CLI.
+  const LUCIA = { id: "6b1d2a3c-0000-4000-8000-00000000000e", email: "lucia@prueba.local", contrasena: "prueba-1234" };
+  const estados = () => (db.prepare("SELECT estado FROM fijado").all() as { estado: string }[]).map((f) => f.estado);
+
+  async function tandaDeLucia(): Promise<{ c: string; cuenta: string; id: string }> {
+    doble.usuario(LUCIA);
+    doble.membresia(LUCIA.id, ID_HUGO, "clipper"); // en_prueba: true
+    const c = await entrar(LUCIA);
+    const cuenta = crearCuenta(db, { marca_id: ID_HUGO, persona_id: LUCIA.id }, "lucia_hugo");
+    const g = await generar("Uno", {}, c);
+    expect(g.status).toBe(201); // editar sí puede
+    return { c, cuenta, id: (await g.json()).tanda.fijados[0].id };
+  }
+
+  it("un clipper en prueba no publica fijados: 403 en_prueba «Envíalo a revisión»; con el check, sí", async () => {
+    const { c, cuenta, id } = await tandaDeLucia();
+    const pedir = () => publicar.POST(peticion("POST", "/api/fijados/publicar", { cookie: c, cuerpo: { ids: [id], cuenta_social_id: cuenta, confirmar: true } }));
+    const r = await pedir();
+    expect(r.status).toBe(403);
+    const j = await r.json();
+    expect(j.error.codigo).toBe("en_prueba");
+    expect(j.error.mensaje).toMatch(/Envíalo a revisión/);
+    expect(estados()).toEqual(["generado"]);
+    doble.tabla("membresia").get(`m-${LUCIA.id}-${ID_HUGO}`)!.en_prueba = false;
+    const ok = await pedir();
+    expect(ok.status).toBe(200);
+    expect(estados()).toEqual(["publicada"]);
+  });
+
+  it("con el central caído vale el en_prueba guardado en la sesión", async () => {
+    const { c, cuenta, id } = await tandaDeLucia();
+    doble.caido = true;
+    const pedir = () => publicar.POST(peticion("POST", "/api/fijados/publicar", { cookie: c, cuerpo: { ids: [id], cuenta_social_id: cuenta, confirmar: true } }));
+    db.prepare("UPDATE sesion_central SET en_prueba = 1 WHERE persona_id = ?").run(LUCIA.id);
+    expect((await pedir()).status).toBe(403);
+    db.prepare("UPDATE sesion_central SET en_prueba = 0 WHERE persona_id = ?").run(LUCIA.id);
+    expect((await pedir()).status).toBe(200);
+  });
+
+  it("la clave de CLI de un clipper en prueba tampoco publica fijados: 403 en_prueba", async () => {
+    const { cuenta, id } = await tandaDeLucia();
+    const { clave } = crearClaveCli(db, { marca_id: ID_HUGO, persona_id: LUCIA.id }, "Claude de Lucía");
+    const r = await publicar.POST(
+      new Request("http://127.0.0.1:4317/api/fijados/publicar", {
+        method: "POST",
+        headers: { authorization: `Bearer ${clave}`, "x-mclips-quien": "claude_cli", "content-type": "application/json" },
+        body: JSON.stringify({ ids: [id], cuenta_social_id: cuenta, confirmar: true }),
+      }),
+    );
+    expect(r.status).toBe(403);
+    expect((await r.json()).error.codigo).toBe("en_prueba");
+    expect(estados()).toEqual(["generado"]);
   });
 });

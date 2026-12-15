@@ -7,6 +7,9 @@ import subida from './grabadas/subida.json';
 import crearPost from './grabadas/crear-post.json';
 import crearPostProgramada from './grabadas/crear-post-programada.json';
 import crearPostCarrusel from './grabadas/crear-post-carrusel.json';
+import crearPostTiktok from './grabadas/crear-post-tiktok.json';
+import crearPostYoutube from './grabadas/crear-post-youtube.json';
+import crearPostFacebook from './grabadas/crear-post-facebook.json';
 import listarPosts from './grabadas/listar-posts.json';
 import analiticas from './grabadas/analiticas.json';
 import obtenerPost from './grabadas/obtener-post.json';
@@ -34,6 +37,10 @@ const GRABADAS: Record<string, Grabada> = {
   'POST /v1/posts programada': crearPostProgramada,
   /** Modo simulado: un carrusel de imágenes (C7). */
   'POST /v1/posts carrusel': crearPostCarrusel,
+  /** Modo simulado (F4b): un vídeo en TikTok, YouTube o Facebook. */
+  'POST /v1/posts tiktok': crearPostTiktok,
+  'POST /v1/posts youtube': crearPostYoutube,
+  'POST /v1/posts facebook': crearPostFacebook,
   'GET /v1/posts': listarPosts,
   'GET /v1/analytics': analiticas,
   'GET /v1/posts/:id': obtenerPost,
@@ -41,6 +48,7 @@ const GRABADAS: Record<string, Grabada> = {
 };
 
 export type EstrategiaTrial = 'MANUAL' | 'SS_PERFORMANCE';
+export type PlataformaZernio = 'instagram' | 'tiktok' | 'youtube' | 'facebook';
 /** Documentación de Zernio (14-dic): un carrusel de Instagram admite hasta 20 imágenes. */
 export const MAXIMO_IMAGENES_CARRUSEL = 20;
 
@@ -61,6 +69,10 @@ export interface PedidoPublicacion {
   imagenes?: string[];
   /** null = Reel normal; MANUAL o SS_PERFORMANCE = Trial Reel (solo lo ven no seguidores). Con imágenes, siempre null. */
   trial: EstrategiaTrial | null;
+  /** v2 (F4b): la red de la cuenta. Sin esto, Instagram. Los Trial son solo de Instagram. */
+  plataforma?: PlataformaZernio;
+  /** YouTube: el título del Short (platformSpecificData.title). NO VERIFICADO con una cuenta real. */
+  titulo?: string;
   /** UUID por publicación lógica; se guarda con la publicación y se repite si se reenvía. */
   claveIdempotencia: string;
   /** Sin esto se publica ya (publishNow). */
@@ -211,9 +223,15 @@ export function crearClienteZernio(o: OpcionesZernio = {}) {
     if (!p.claveIdempotencia?.trim()) {
       throw new ErrorIntegracion('zernio', 'falta_idempotencia', 'Falta la clave de idempotencia de la publicación: sin ella un reenvío podría duplicarla.');
     }
+    const plataforma = p.plataforma ?? 'instagram';
+    if (p.trial && plataforma !== 'instagram') {
+      throw new ErrorIntegracion('zernio', 'trial_solo_instagram', 'Los Trial Reels son solo de Instagram: en otra red se publica normal.');
+    }
     const mediaItems = mediosDe(p);
-    const destino: Record<string, unknown> = { platform: 'instagram', accountId: p.cuentaId };
+    const destino: Record<string, unknown> = { platform: plataforma, accountId: p.cuentaId };
     if (p.trial) destino.platformSpecificData = { trialParams: { graduationStrategy: p.trial } };
+    // NO VERIFICADO: YouTube pide un título; según la documentación de Zernio va en platformSpecificData.title.
+    if (plataforma === 'youtube' && p.titulo) destino.platformSpecificData = { title: p.titulo };
     const cuerpo: Record<string, unknown> = {
       content: p.texto,
       mediaItems,
@@ -234,7 +252,7 @@ export function crearClienteZernio(o: OpcionesZernio = {}) {
         json: cuerpo,
         cabeceras: { 'Idempotency-Key': p.claveIdempotencia },
         // Solo cuenta en modo simulado: la respuesta grabada de una programada.
-        claveGrabada: p.programadaPara ? 'POST /v1/posts programada' : p.imagenes ? 'POST /v1/posts carrusel' : undefined,
+        claveGrabada: p.programadaPara ? 'POST /v1/posts programada' : p.imagenes ? 'POST /v1/posts carrusel' : plataforma !== 'instagram' ? `POST /v1/posts ${plataforma}` : undefined,
       });
     } catch (e) {
       // Documentado: 409 = mismo contenido a la misma cuenta en 24 h. Ya existe: no es un fallo nuevo.

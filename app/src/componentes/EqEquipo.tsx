@@ -1,0 +1,246 @@
+"use client";
+// F2 · pantalla Equipo y roles (V.equipo de docs/maqueta-v2.html): pestañas Personas y Solicitudes, «Invitar» si el rol
+// puede (permisos.ts) y «Editar» (cambiar el rol o quitar del cliente). El servidor (RLS y funciones) decide de verdad.
+import { useCallback, useEffect, useState } from "react";
+import { Check, UserCog, UserPlus, X } from "lucide-react";
+import { llamar } from "@/lib/llamar";
+import { puede, quienPuedeInvitar } from "@/lib/permisos";
+import type { PersonaEquipo, SolicitudPendiente } from "@/lib/central/equipo";
+import type { ClienteMio } from "@/lib/central/clientes";
+import type { Rol } from "@/lib/central/tipos";
+import { useIdioma } from "./Idioma";
+import { Cargando, AvisoFallo, type Fallo } from "./Estados";
+import { VentanaF2, VentanaInvitar, claveRol } from "./EqInvitar";
+
+export type PestanaEquipo = "personas" | "solicitudes";
+
+export function EquipoVista({
+  rol,
+  personas,
+  solicitudes,
+  yo,
+  pestana,
+  alPestana,
+  alInvitar,
+  alEditar,
+  alAprobar,
+  alRechazar,
+}: {
+  rol: Rol;
+  personas: PersonaEquipo[];
+  solicitudes: SolicitudPendiente[];
+  yo: string;
+  pestana: PestanaEquipo;
+  alPestana: (p: PestanaEquipo) => void;
+  alInvitar: () => void;
+  alEditar: (p: PersonaEquipo) => void;
+  alAprobar: (id: string, rol: Rol) => void;
+  alRechazar: (id: string) => void;
+}) {
+  const { t } = useIdioma();
+  const roles = quienPuedeInvitar(rol);
+  return (
+    <>
+      <div className="fila">
+        <div className="pestanas" role="tablist">
+          <button type="button" role="tab" aria-selected={pestana === "personas"} onClick={() => alPestana("personas")}>{t("v2.f2.personas")}</button>
+          <button type="button" role="tab" aria-selected={pestana === "solicitudes"} onClick={() => alPestana("solicitudes")}>{t("v2.f2.solicitudes", { n: solicitudes.length })}</button>
+        </div>
+        <span className="sp" />
+        {puede(rol, "invitar") && (
+          <button type="button" className="btn btn-primario" onClick={alInvitar}>
+            <UserPlus aria-hidden="true" />
+            {t("v2.f2.invitar")}
+          </button>
+        )}
+      </div>
+      <div className="tarjeta vidrio relative overflow-x-auto">
+        {pestana === "personas" ? (
+          personas.length === 0 ? (
+            <p className="sub">{t("v2.f2.sin_personas")}</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t("v2.f2.col_persona")}</th>
+                  <th scope="col">{t("v2.f2.col_rol")}</th>
+                  <th scope="col">{t("v2.f2.col_estado")}</th>
+                  <th scope="col"><span className="sr-only">{t("v2.f2.editar")}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {personas.map((p) => (
+                  <tr key={`${p.persona_id}-${p.cliente_id ?? "todos"}`}>
+                    <td>
+                      <div className="fila !flex-nowrap !gap-2">
+                        <div className="ava !h-7 !w-7 text-xs" aria-hidden="true">{(p.nombre || p.email).charAt(0).toUpperCase()}</div>
+                        <div className="min-w-0">
+                          <b className="block [overflow-wrap:anywhere]">{p.nombre}{p.persona_id === yo ? ` · ${t("v2.f2.tu")}` : ""}</b>
+                          <small className="sub [overflow-wrap:anywhere]">{p.email}</small>
+                        </div>
+                      </div>
+                    </td>
+                    <td><span className={`chip ${p.rol === "superadmin" ? "" : "gris"}`}>{t(claveRol(p.rol))}</span></td>
+                    <td>{p.rol === "clipper" ? <span className={`chip ${p.en_prueba ? "aviso" : "ok"}`}>{p.en_prueba ? t("v2.f2.en_prueba") : t("v2.f2.con_check")}</span> : <span className="sub">—</span>}</td>
+                    <td className="text-right">
+                      {p.persona_id !== yo && p.rol !== "superadmin" && roles.includes(p.rol) && (
+                        <button type="button" className="btn btn-borde btn-peq" onClick={() => alEditar(p)}>{t("v2.f2.editar")}</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        ) : solicitudes.length === 0 ? (
+          <p className="sub">{t("v2.f2.sin_solicitudes")}</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {solicitudes.map((s) => (
+              <FilaSolicitud key={s.id} s={s} roles={roles} alAprobar={alAprobar} alRechazar={alRechazar} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+function FilaSolicitud({ s, roles, alAprobar, alRechazar }: { s: SolicitudPendiente; roles: Rol[]; alAprobar: (id: string, rol: Rol) => void; alRechazar: (id: string) => void }) {
+  const { t } = useIdioma();
+  const [rol, setRol] = useState<Rol>(roles.includes("clipper") ? "clipper" : (roles[0] ?? "clipper"));
+  return (
+    <li className="fila border-b border-[var(--borde)] pb-3 last:border-0 last:pb-0">
+      <div className="min-w-0 flex-1">
+        <b className="block [overflow-wrap:anywhere]">{s.nombre}</b>
+        <small className="sub [overflow-wrap:anywhere]">{s.email}</small>
+      </div>
+      <label className="sr-only" htmlFor={`f2-sol-${s.id}`}>{t("v2.f2.aprobar_como")}</label>
+      <select id={`f2-sol-${s.id}`} className="!w-auto" value={rol} onChange={(e) => setRol(e.target.value as Rol)}>
+        {roles.map((r) => (
+          <option key={r} value={r}>{t(claveRol(r))}</option>
+        ))}
+      </select>
+      <button type="button" className="btn btn-primario btn-peq" onClick={() => alAprobar(s.id, rol)}>
+        <Check aria-hidden="true" className="i14" />
+        {t("v2.f2.aprobar")}
+      </button>
+      <button type="button" className="btn btn-borde btn-peq" onClick={() => alRechazar(s.id)}>
+        <X aria-hidden="true" className="i14" />
+        {t("v2.f2.rechazar")}
+      </button>
+    </li>
+  );
+}
+
+function VentanaEditar({ p, rol, alHecho, alCerrar }: { p: PersonaEquipo; rol: Rol; alHecho: () => void; alCerrar: () => void }) {
+  const { t } = useIdioma();
+  const roles = quienPuedeInvitar(rol);
+  const [nuevo, setNuevo] = useState<Rol>(p.rol);
+  const [seguro, setSeguro] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function hacer(ruta: string, cuerpo: Record<string, unknown>) {
+    setEnviando(true);
+    setError(null);
+    const r = await llamar(ruta, { metodo: "POST", cuerpo });
+    setEnviando(false);
+    if (r.error) return setError(r.error.codigo === "error_red" ? t("app.error_red") : r.error.mensaje);
+    alHecho();
+  }
+  return (
+    <VentanaF2 titulo={t("v2.f2.editar_titulo", { nombre: p.nombre })} icono={UserCog} alCerrar={alCerrar}>
+      <label className="et" htmlFor="f2-editar-rol">{t("v2.f2.cambiar_rol")}</label>
+      <select id="f2-editar-rol" value={nuevo} onChange={(e) => setNuevo(e.target.value as Rol)}>
+        {roles.map((r) => (
+          <option key={r} value={r}>{t(claveRol(r))}</option>
+        ))}
+      </select>
+      {error && <p role="alert" className="aviso-caja mt-3">{error}</p>}
+      {seguro && <p role="alert" className="aviso-caja mt-3">{t("v2.f2.quitar_seguro", { nombre: p.nombre })}</p>}
+      <div className="fila mt-[18px]">
+        <button type="button" className="btn btn-borde" disabled={enviando} onClick={() => (seguro ? void hacer("/api/central/equipo/quitar", { persona_id: p.persona_id, cliente_id: p.cliente_id }) : setSeguro(true))}>
+          {seguro ? t("v2.f2.quitar_si") : t("v2.f2.quitar")}
+        </button>
+        <span className="sp" />
+        <button type="button" className="btn btn-borde" onClick={alCerrar}>{t("v2.f2.cancelar")}</button>
+        <button type="button" className="btn btn-primario" disabled={enviando || nuevo === p.rol} onClick={() => void hacer("/api/central/equipo/invitar", { email: p.email, rol: nuevo, cliente_id: p.cliente_id })}>
+          {t("v2.f2.guardar")}
+        </button>
+      </div>
+    </VentanaF2>
+  );
+}
+
+interface DatosEquipo {
+  rol: Rol;
+  yo: string;
+  cliente_id: string | null;
+  personas: PersonaEquipo[];
+}
+
+export function PantallaEquipo() {
+  const [datos, setDatos] = useState<DatosEquipo | null>(null);
+  const [solicitudes, setSolicitudes] = useState<SolicitudPendiente[]>([]);
+  const [clientes, setClientes] = useState<ClienteMio[]>([]);
+  const [pestana, setPestana] = useState<PestanaEquipo>("personas");
+  const [fallo, setFallo] = useState<Fallo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [invitando, setInvitando] = useState(false);
+  const [editando, setEditando] = useState<PersonaEquipo | null>(null);
+  const cargar = useCallback(async () => {
+    setFallo(null);
+    setError(null);
+    const [e, s, c] = await Promise.all([
+      llamar<DatosEquipo>("/api/central/equipo"),
+      llamar<{ solicitudes: SolicitudPendiente[] }>("/api/central/solicitudes"),
+      llamar<{ clientes: ClienteMio[] }>("/api/central/clientes"),
+    ]);
+    if (e.error) {
+      if (e.estado === 401 || e.estado === 0) return setFallo(e.estado === 401 ? "sin_sesion" : "red");
+      return setError(e.error.mensaje);
+    }
+    setDatos(e.datos);
+    setSolicitudes(s.error ? [] : s.datos.solicitudes);
+    setClientes(c.error ? [] : c.datos.clientes);
+  }, []);
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
+  async function accion(ruta: string, cuerpo?: Record<string, unknown>) {
+    const r = await llamar(ruta, { metodo: "POST", cuerpo });
+    if (r.error) return setError(r.error.mensaje);
+    void cargar();
+  }
+  if (fallo) return <AvisoFallo tipo={fallo} reintentar={() => void cargar()} />;
+  if (!datos) return error ? <p role="alert" className="aviso-caja">{error}</p> : <Cargando />;
+  return (
+    <>
+      {error && <p role="alert" className="aviso-caja">{error}</p>}
+      <EquipoVista
+        rol={datos.rol}
+        personas={datos.personas}
+        solicitudes={solicitudes}
+        yo={datos.yo}
+        pestana={pestana}
+        alPestana={setPestana}
+        alInvitar={() => setInvitando(true)}
+        alEditar={setEditando}
+        alAprobar={(id, rol) => void accion(`/api/central/solicitudes/${encodeURIComponent(id)}/aprobar`, { rol, cliente_id: datos.cliente_id })}
+        alRechazar={(id) => void accion(`/api/central/solicitudes/${encodeURIComponent(id)}/rechazar`)}
+      />
+      {invitando && <VentanaInvitar rol={datos.rol} clientes={clientes} activo={datos.cliente_id} alHecho={() => void cargar()} alCerrar={() => setInvitando(false)} />}
+      {editando && (
+        <VentanaEditar
+          p={editando}
+          rol={datos.rol}
+          alCerrar={() => setEditando(null)}
+          alHecho={() => {
+            setEditando(null);
+            void cargar();
+          }}
+        />
+      )}
+    </>
+  );
+}

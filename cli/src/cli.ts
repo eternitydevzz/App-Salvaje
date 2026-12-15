@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { crearApi, ErrorMclips, lineasMotivos, urlPorDefecto, type DetallesError } from './api.ts';
 import { HERRAMIENTAS, ejecutarHerramienta, type Herramienta } from './herramientas.ts';
+import { ejecutarCentral, leerLogin, login, logout } from './central.ts';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -260,6 +261,13 @@ function pistaCampo(h: Herramienta | undefined, err: ErrorMclips, args: Record<s
 }
 
 export async function ejecutarCli(argv: string[], e: EntornoCli): Promise<number> {
+  // v2 (F6): login con clave mc_live_ contra el central. Con login guardado, los comandos van al MCP remoto;
+  // sin él (o tras «mclips logout»), todo sigue como en la v1 contra la app de este equipo.
+  if (argv[0] === 'login') return login(argv.slice(1), e);
+  if (argv[0] === 'logout') return logout(e);
+  const loginCentral = leerLogin(e.env);
+  if (loginCentral) return ejecutarCentral(argv, loginCentral, e);
+
   // Opciones generales
   const resto: string[] = [];
   let json = false;

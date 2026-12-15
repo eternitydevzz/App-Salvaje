@@ -1,0 +1,240 @@
+// F4a · rutas de Revisión y brutos compartidos con el doble del central (sin RLS: la barrera de verdad se prueba en
+// central/pruebas/revision.test.ts y, de punta a punta, en pruebas/central/revision.test.ts). Aquí: lo que decide la app.
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import type Database from "better-sqlite3";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { prepararApp, peticion, cookieDe, params } from "../ayuda";
+import { DobleCentral, MATEO, ANA, FERNANDO, ID_HUGO, activarModoCentral, desactivarModoCentral } from "../doble-central";
+import { crearVersion } from "../central-fixtura";
+import * as sesion from "@/app/api/sesion/route";
+import * as revision from "@/app/api/central/revision/route";
+import * as revisar from "@/app/api/central/revision/[id]/route";
+import * as brutosEnlace from "@/app/api/central/brutos-enlace/route";
+
+const NAVARRO = { id: "6b1d2a3c-0000-4000-8000-00000000000d", email: "navarro@prueba.local", contrasena: "prueba-1234" };
+const HUGO_U = { id: "6b1d2a3c-0000-4000-8000-00000000000e", email: "hugo@prueba.local", contrasena: "prueba-1234" };
+const CUENTA = "01JCUENTAHUGOMATEO0000000";
+const REVISORES = ["superadmin", "admin", "director"];
+
+const subDe = (t: string | null) => (t ? (JSON.parse(Buffer.from(t.split(".")[1], "base64url").toString("utf8")) as { sub: string }).sub : null);
+
+/** El doble con las funciones de F4a (las comprobaciones de rol, como las del central, para ver el 403 en la app). */
+class DobleRevision extends DobleCentral {
+  rolDe(uid: string | null, cliente: string): string | null {
+    const p = this.filas("persona").find((x) => x.id === uid);
+    if (p?.es_superadmin) return "superadmin";
+    return (this.filas("membresia").find((m) => m.persona_id === uid && m.cliente_id === cliente && !m.eliminado_en)?.rol as string) ?? null;
+  }
+  clienteCon(token: string | null): SupabaseClient {
+    const base = super.clienteCon(token);
+    const uid = subDe(token);
+    const prohibido = { data: null, error: { message: "No puedes revisar en este cliente", code: "42501" } };
+    const rpc = async (nombre: string, args: Record<string, unknown> = {}) => {
+      if (nombre === "pedir_cambios" || nombre === "aprobar_envio") {
+        const e = this.tabla("envio_revision").get(args.envio as string);
+        if (!e) return { data: null, error: { message: "No existe ese envío", code: "P0002" } };
+        if (!REVISORES.includes(this.rolDe(uid, e.cliente_id as string) ?? "")) return prohibido;
+        if (e.estado !== "pendiente") return { data: null, error: { message: "ya revisado", code: "22023" } };
+        if (nombre === "pedir_cambios") {
+          Object.assign(e, { estado: "cambios", comentario: args.comentario ?? null, revisado_por: uid });
+          return { data: null, error: null };
+        }
+        Object.assign(e, { estado: "aprobado", revisado_por: uid });
+        const encargos = (e.version_ids as string[]).map((v, i) => {
+          const fila = { id: `enc-${e.id}-${i}`, cliente_id: e.cliente_id, pedido_por: uid, ejecuta: e.clipper_id, tipo: "publicar", estado: "pendiente", datos: { version_id: v, cuenta_social_id: e.cuenta_social_id, tipo: e.tipo, envio_id: e.id } };
+          this.poner("encargo", fila);
+          return fila;
+        });
+        return { data: encargos, error: null };
+      }
+      if (nombre === "dar_check") {
+        if (!REVISORES.includes(this.rolDe(uid, args.cliente as string) ?? "")) return prohibido;
+        const m = this.filas("membresia").find((x) => x.persona_id === args.persona && x.cliente_id === args.cliente && x.rol === "clipper");
+        if (!m) return { data: null, error: { message: "no es clipper", code: "P0002" } };
+        m.en_prueba = false;
+        return { data: null, error: null };
+      }
+      return base.rpc(nombre as never);
+    };
+    return { ...base, auth: base.auth, from: base.from, rpc } as unknown as SupabaseClient;
+  }
+}
+
+let db: Database.Database;
+let datos: string;
+let doble: DobleRevision;
+
+beforeEach(() => {
+  ({ db, datos } = prepararApp());
+  activarModoCentral();
+  doble = new DobleRevision().instalar();
+  for (const u of [MATEO, ANA, FERNANDO, NAVARRO, HUGO_U]) doble.usuario(u);
+  doble.cliente(ID_HUGO, "Hugo · Digital Guidance");
+  doble.membresia(MATEO.id, ID_HUGO, "clipper");
+  doble.membresia(ANA.id, ID_HUGO, "clipper");
+  doble.membresia(NAVARRO.id, ID_HUGO, "director");
+  doble.membresia(HUGO_U.id, ID_HUGO, "usuario");
+  doble.tabla("membresia").get(`m-${ANA.id}-${ID_HUGO}`)!.en_prueba = false;
+  doble.tabla("persona").get(MATEO.id)!.carpeta_drive = "https://drive.google.com/drive/folders/mateo";
+  doble.poner("cuenta_social", { id: CUENTA, cliente_id: ID_HUGO, red: "instagram", usuario: "hugo.ai.clips2", clipper_id: MATEO.id, compartida: false });
+});
+
+afterEach(() => {
+  doble.quitar();
+  desactivarModoCentral();
+});
+
+async function entrar(u: { email: string; contrasena: string }): Promise<string> {
+  const r = await sesion.POST(peticion("POST", "/api/sesion", { cuerpo: { email: u.email, contrasena: u.contrasena } }));
+  expect(r.status).toBe(200);
+  return cookieDe(r);
+}
+
+/** 5 versiones locales de mateo en la marca de Hugo (la marca local se crea al entrar). */
+function cincoVersiones(): string[] {
+  const ids = { marca_id: ID_HUGO, persona_id: (db.prepare("SELECT persona_id FROM sesion_central LIMIT 1").get() as { persona_id: string }).persona_id };
+  return Array.from({ length: 5 }, () => crearVersion(db, datos, ids).version);
+}
+
+async function enviar(cookie: string, cuerpo: Record<string, unknown>) {
+  return revision.POST(peticion("POST", "/api/central/revision", { cookie, cuerpo }));
+}
+
+describe("POST /api/central/revision (enviar a revisión)", () => {
+  it("mateo envía 5 versiones con el enlace de Drive de su perfil", async () => {
+    const cookie = await entrar(MATEO);
+    const versiones = cincoVersiones();
+    const r = await enviar(cookie, { cuenta_social_id: CUENTA, version_ids: versiones });
+    expect(r.status).toBe(201);
+    const [fila] = doble.filas("envio_revision");
+    expect(fila).toMatchObject({ cliente_id: ID_HUGO, clipper_id: MATEO.id, cuenta_social_id: CUENTA, version_ids: versiones, enlace_drive: "https://drive.google.com/drive/folders/mateo", tipo: "trial", estado: "pendiente" });
+    expect((await r.json()).envio.id).toBe(fila.id);
+  });
+
+  it("con un enlace propio del envío usa ese; un enlace que no es http da 400", async () => {
+    const cookie = await entrar(MATEO);
+    const versiones = cincoVersiones();
+    expect((await enviar(cookie, { cuenta_social_id: CUENTA, version_ids: versiones, enlace_drive: "https://drive.google.com/drive/folders/envio-2", tipo: "feed" })).status).toBe(201);
+    expect(doble.filas("envio_revision")[0]).toMatchObject({ enlace_drive: "https://drive.google.com/drive/folders/envio-2", tipo: "feed" });
+    const malo = await enviar(cookie, { cuenta_social_id: CUENTA, version_ids: versiones, enlace_drive: "mi carpeta" });
+    expect(malo.status).toBe(400);
+    expect((await malo.json()).error.campo).toBe("enlace_drive");
+  });
+
+  it("sin carpeta de Drive en el perfil ni en el envío: 400 que lo explica", async () => {
+    doble.tabla("persona").get(MATEO.id)!.carpeta_drive = null;
+    const cookie = await entrar(MATEO);
+    const r = await enviar(cookie, { cuenta_social_id: CUENTA, version_ids: cincoVersiones() });
+    expect(r.status).toBe(400);
+    expect((await r.json()).error.codigo).toBe("falta_drive");
+  });
+
+  it("una versión que no está en este equipo: 400 y no se envía nada", async () => {
+    const cookie = await entrar(MATEO);
+    const r = await enviar(cookie, { cuenta_social_id: CUENTA, version_ids: [...cincoVersiones(), "01JNOESTA0000000000000000"] });
+    expect(r.status).toBe(400);
+    expect((await r.json()).error.campo).toBe("version_ids");
+    expect(doble.filas("envio_revision")).toEqual([]);
+  });
+
+  it("el usuario no envía a revisión (403)", async () => {
+    const cookie = await entrar(HUGO_U);
+    const r = await enviar(cookie, { cuenta_social_id: CUENTA, version_ids: ["x"] });
+    expect(r.status).toBe(403);
+  });
+
+  it("en modo local (v1) la ruta no existe (404 sin_central)", async () => {
+    desactivarModoCentral();
+    const v1 = await sesion.POST(peticion("POST", "/api/sesion", { cuerpo: { email: "dueno@ejemplo.com", contrasena: "contrasena-larga" } }));
+    expect(v1.status).toBe(201);
+    const r = await revision.GET(peticion("GET", "/api/central/revision", { cookie: cookieDe(v1) }));
+    expect(r.status).toBe(404);
+    expect((await r.json()).error.codigo).toBe("sin_central");
+  });
+});
+
+describe("GET /api/central/revision", () => {
+  it("navarro ve la cola con el clipper, la cuenta, las versiones y «Ver en Drive»; mateo, solo lo suyo", async () => {
+    const cm = await entrar(MATEO);
+    expect((await enviar(cm, { cuenta_social_id: CUENTA, version_ids: cincoVersiones() })).status).toBe(201);
+    const mateo = await (await revision.GET(peticion("GET", "/api/central/revision", { cookie: cm }))).json();
+    expect(mateo).toMatchObject({ puede_revisar: false, puede_publicar: false, en_prueba: true, cola: [], carpeta_drive: "https://drive.google.com/drive/folders/mateo" });
+    expect(mateo.mios).toHaveLength(1);
+    expect(mateo.cuentas).toEqual([{ id: CUENTA, red: "instagram", usuario: "hugo.ai.clips2" }]);
+
+    const cp = await entrar(NAVARRO);
+    const navarro = await (await revision.GET(peticion("GET", "/api/central/revision", { cookie: cp }))).json();
+    expect(navarro.puede_revisar).toBe(true);
+    expect(navarro.cola).toHaveLength(1);
+    expect(navarro.cola[0]).toMatchObject({
+      clipper: { id: MATEO.id, nombre: "mateo", en_prueba: true },
+      cuenta: { red: "instagram", usuario: "hugo.ai.clips2" },
+      enlace_drive: "https://drive.google.com/drive/folders/mateo",
+      estado: "pendiente",
+    });
+    expect(navarro.cola[0].version_ids).toHaveLength(5);
+  });
+
+  it("ana (clipper con check) puede publicar directo", async () => {
+    const r = await (await revision.GET(peticion("GET", "/api/central/revision", { cookie: await entrar(ANA) }))).json();
+    expect(r).toMatchObject({ en_prueba: false, puede_publicar: true, puede_revisar: false });
+  });
+});
+
+describe("POST /api/central/revision/:id (pedir cambios, aprobar, dar el check)", () => {
+  async function envioDeMateo(): Promise<string> {
+    const cm = await entrar(MATEO);
+    const r = await enviar(cm, { cuenta_social_id: CUENTA, version_ids: cincoVersiones() });
+    return (await r.json()).envio.id as string;
+  }
+  const accion = (cookie: string, id: string, cuerpo: Record<string, unknown>) =>
+    revisar.POST(peticion("POST", `/api/central/revision/${id}`, { cookie, cuerpo }), params({ id }));
+
+  it("«Pedir cambios» guarda el comentario y mateo lo ve en sus envíos", async () => {
+    const id = await envioDeMateo();
+    const cp = await entrar(NAVARRO);
+    expect((await accion(cp, id, { accion: "cambios", comentario: "Más corto el gancho" })).status).toBe(200);
+    const mios = (await (await revision.GET(peticion("GET", "/api/central/revision", { cookie: await entrar(MATEO) }))).json()).mios;
+    expect(mios[0]).toMatchObject({ estado: "cambios", comentario: "Más corto el gancho" });
+  });
+
+  it("«Aprobar y publicar» crea 5 encargos para mateo", async () => {
+    const id = await envioDeMateo();
+    const r = await accion(await entrar(NAVARRO), id, { accion: "aprobar" });
+    expect(r.status).toBe(200);
+    expect((await r.json()).encargos).toBe(5);
+    expect(doble.filas("encargo").filter((e) => e.ejecuta === MATEO.id)).toHaveLength(5);
+  });
+
+  it("«Dar el check» deja a mateo sin prueba", async () => {
+    const id = await envioDeMateo();
+    expect((await accion(await entrar(NAVARRO), id, { accion: "check" })).status).toBe(200);
+    expect(doble.tabla("membresia").get(`m-${MATEO.id}-${ID_HUGO}`)!.en_prueba).toBe(false);
+  });
+
+  it("un clipper que intenta aprobar recibe 403; un envío ya revisado, 409; uno que no existe, 404; una acción rara, 400", async () => {
+    const id = await envioDeMateo();
+    expect((await accion(await entrar(ANA), id, { accion: "aprobar" })).status).toBe(403);
+    const cp = await entrar(NAVARRO);
+    expect((await accion(cp, id, { accion: "aprobar" })).status).toBe(200);
+    expect((await accion(cp, id, { accion: "cambios" })).status).toBe(409);
+    expect((await accion(cp, "01JNOEXISTE000000000000000", { accion: "aprobar" })).status).toBe(404);
+    expect((await accion(cp, id, { accion: "borrar" })).status).toBe(400);
+  });
+});
+
+describe("/api/central/brutos-enlace (brutos del cliente)", () => {
+  it("hugo (usuario) pega un enlace de YouTube y mateo lo ve con quién lo compartió", async () => {
+    const cj = await entrar(HUGO_U);
+    const r = await brutosEnlace.POST(peticion("POST", "/api/central/brutos-enlace", { cookie: cj, cuerpo: { url: "https://www.youtube.com/watch?v=abc", titulo: "Directo del martes" } }));
+    expect(r.status).toBe(201);
+    const lista = await (await brutosEnlace.GET(peticion("GET", "/api/central/brutos-enlace", { cookie: await entrar(MATEO) }))).json();
+    expect(lista.brutos).toEqual([expect.objectContaining({ url: "https://www.youtube.com/watch?v=abc", titulo: "Directo del martes", de: "hugo" })]);
+  });
+
+  it("un enlace que no es http: 400", async () => {
+    const r = await brutosEnlace.POST(peticion("POST", "/api/central/brutos-enlace", { cookie: await entrar(HUGO_U), cuerpo: { url: "no es un enlace" } }));
+    expect(r.status).toBe(400);
+    expect((await r.json()).error.campo).toBe("url");
+  });
+});

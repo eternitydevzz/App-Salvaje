@@ -17,6 +17,9 @@ export const es = {
   "v2.nav.mi_panel": "Mi panel",
   "v2.grupo_gestion": "Gestión",
   "v2.grupo_lo_mio": "Lo mío",
+  "v2.aj_onboarding": "Onboarding",
+  "v2.aj_onboarding_sub": "Vuelve a ver los pasos para conectar tus cuentas y herramientas.",
+  "v2.aj_onboarding_repetir": "Repetir onboarding",
 };
 export const en: typeof es = {
   "v2.nav.clientes": "Clients",
@@ -35,4 +38,7 @@ export const en: typeof es = {
   "v2.nav.mi_panel": "My dashboard",
   "v2.grupo_gestion": "Management",
   "v2.grupo_lo_mio": "My stuff",
+  "v2.aj_onboarding": "Onboarding",
+  "v2.aj_onboarding_sub": "See the steps to connect your accounts and tools again.",
+  "v2.aj_onboarding_repetir": "Repeat onboarding",
 };

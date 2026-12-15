@@ -12,6 +12,7 @@ import { claveEstadoEstilo, claseEstadoEstilo, faltanDeIncompleto, lineaValidaci
 import { AvisoFallo, type Fallo } from "./Estados";
 import { SeguirTrabajo } from "./SeguirTrabajo";
 import { EAnadirEstilo } from "./EAnadirEstilo";
+import { EEstilosCarpetas } from "./EEstilosCarpetas";
 import { EFichaEstilo } from "./EFichaEstilo";
 import { EEstiloEnlace } from "./EEstiloEnlace";
 import { EElegirMuestra, EOrigenEstilo } from "./EOrigenEstilo";
@@ -118,6 +119,8 @@ export function EEstilos() {
         <div className={`flex min-w-0 flex-col gap-4 ${conLista ? "lg:col-start-2 lg:row-start-1" : ""}`}>
           <EEstiloEnlace alCambiar={() => void cargar()} />
           <EAnadirEstilo alCambiar={() => void cargar()} />
+          {/* F7 (v2): carpetas, publicar y bajar estilos del central. En modo local no pinta nada. */}
+          <EEstilosCarpetas />
 
           <section className="flex min-w-0 flex-col gap-3.5" aria-labelledby="est-lista">
             <h2 id="est-lista" className="text-lg font-semibold">{t("e.est_lista")}</h2>

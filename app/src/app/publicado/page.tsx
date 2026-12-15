@@ -1,6 +1,11 @@
 import { Pantalla } from "@/componentes/Pantalla";
+import { ContenidoPublicado } from "./ContenidoPublicado";
 
-// Reserva de la oleada 2 (Tarea 0): la pantalla de verdad la construye su agente. Solo en modo central sale en el menú.
+// F5a: Contenido publicado (solo en el menú del usuario, modo central). Solo lectura.
 export default function PaginaPublicado() {
-  return <Pantalla titulo="v2.nav.publicado" />;
+  return (
+    <Pantalla titulo="v2.nav.publicado">
+      <ContenidoPublicado />
+    </Pantalla>
+  );
 }

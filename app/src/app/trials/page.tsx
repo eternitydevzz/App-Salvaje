@@ -1,6 +1,43 @@
+"use client";
+// Trial Reels (v2, F4b, V2-FR-028; maqueta V.trials). Lee GET /api/trials; «Al feed» es POST /api/trials/al-feed y
+// enseña cómo hacerlo en Instagram (Zernio no lo hace por API). «Resubir» lleva a Publicar con esa versión.
+import { useState } from "react";
 import { Pantalla } from "@/componentes/Pantalla";
+import { TrLista, type DatosTrials, type PestanaTrials } from "@/componentes/TrLista";
+import { TrReglas } from "@/componentes/TrReglas";
+import { AvisoFallo } from "@/componentes/Estados";
+import { Esqueleto } from "@/componentes/Logs";
+import { useCarga } from "@/componentes/useCarga";
+import { useIdioma } from "@/componentes/Idioma";
+import { llamar } from "@/lib/llamar";
+import type { FilaTrial } from "@/lib/trials";
 
-// Reserva de la oleada 2 (Tarea 0): la pantalla de verdad la construye su agente. Solo en modo central sale en el menú.
 export default function PaginaTrials() {
-  return <Pantalla titulo="v2.nav.trials" />;
+  const { t, idioma } = useIdioma();
+  const { carga, recargar, refrescar } = useCarga<DatosTrials>("/api/trials");
+  const [pestana, setPestana] = useState<PestanaTrials>("activos");
+  const [soloPegan, setSoloPegan] = useState(false);
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  async function alFeed(f: FilaTrial) {
+    const r = await llamar<{ como: string; como_en: string }>("/api/trials/al-feed", { metodo: "POST", cuerpo: { publicacion_id: f.publicacion_id } });
+    if (r.error) return setAviso({ ok: false, texto: r.error.mensaje });
+    setAviso({ ok: true, texto: `${t("v2.f4b.hecho_feed")} ${idioma === "en" ? r.datos.como_en : r.datos.como}` });
+    refrescar();
+  }
+
+  return (
+    <Pantalla titulo="v2.nav.trials">
+      <p className="sub">{t("v2.f4b.sub")}</p>
+      {aviso && <p role={aviso.ok ? "status" : "alert"} className={`aviso-caja ${aviso.ok ? "info" : ""} [overflow-wrap:anywhere]`}>{aviso.texto}</p>}
+      {carga.cargando ? (
+        <div className="vidrio tarjeta"><Esqueleto /></div>
+      ) : carga.fallo ? (
+        <AvisoFallo tipo={carga.fallo} reintentar={recargar} />
+      ) : (
+        <TrLista datos={carga.datos} pestana={pestana} soloPegan={soloPegan} onPestana={setPestana} onSoloPegan={setSoloPegan} onAlFeed={(f) => void alFeed(f)} />
+      )}
+      <TrReglas />
+    </Pantalla>
+  );
 }

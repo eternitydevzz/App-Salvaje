@@ -1,6 +1,7 @@
 // F5b (A7): metas diarias, pagos por clipper y mes, y Ajustes globales. Llaman al servidor sin la app.
 // Pago = vistas ganadas en el mes (última lectura del mes − última anterior al mes) × tarifa por 1.000 del mes.
 // Review Focus 4: un mes cerrado no cambia nunca; el mes abierto usa la tarifa vigente.
+// Decisión del dueño (15-dic, B2): cuentan solo `feed` y, con trials_cuentan_pago, `trial`. Fijados y carruseles no.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clienteServicio, CRIS, entrarComo, HUGO } from './ayuda.ts';
 
@@ -17,7 +18,10 @@ const DIC = '2026-12-01';
 
 const sufijo = `${Date.now()}`.slice(-8);
 const id = (p: string) => `${p}${sufijo}`.padEnd(26, '0').slice(0, 26);
-const PUB = { mateoFeed: id('01JPAGOMF'), mateoTrial: id('01JPAGOMT'), luciaFeed: id('01JPAGOLF'), anaTrial: id('01JPAGOAT') };
+const PUB = {
+  mateoFeed: id('01JPAGOMF'), mateoTrial: id('01JPAGOMT'), luciaFeed: id('01JPAGOLF'), anaTrial: id('01JPAGOAT'),
+  mateoFijado: id('01JPAGOMX'), mateoCarrusel: id('01JPAGOMC'),
+};
 const EVENTOS = [id('01JPAGOEV1'), id('01JPAGOEV2'), id('01JPAGOEV3')];
 
 function publicacion(pid: string, cliente: string, cuenta: string, persona: string, tipo: string, publicada_en: string) {
@@ -30,13 +34,24 @@ function lectura(pid: string, n: number, leida_en: string, vistas: number) {
 async function fila(cliente: string, clipper: string, mes: string) {
   const { data, error } = await clienteServicio()
     .from('pago_mes')
-    .select('vistas, tarifa_por_mil, importe, estado')
+    .select('vistas, publicaciones, tarifa_por_mil, importe, estado')
     .eq('cliente_id', cliente)
     .eq('clipper_id', clipper)
     .eq('mes', mes)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data as { vistas: number; tarifa_por_mil: number; importe: number; estado: string } | null;
+  return data as { vistas: number; publicaciones: number; tarifa_por_mil: number; importe: number; estado: string } | null;
+}
+
+// Publicaciones de mateo en Hugo de esos tipos publicadas en diciembre (la semilla publica un trial «hoy»).
+async function delMesDeMateo(tipos: string[]) {
+  const { count, error } = await clienteServicio()
+    .from('publicacion')
+    .select('id', { count: 'exact', head: true })
+    .eq('cliente_id', HUGO).eq('persona_id', ID.mateo).in('tipo', tipos).is('eliminado_en', null)
+    .gte('publicada_en', '2026-12-01T00:00:00Z').lt('publicada_en', '2027-01-01T00:00:00Z');
+  if (error) throw new Error(error.message);
+  return count ?? 0;
 }
 
 async function ajustar(cambios: Record<string, unknown>) {
@@ -52,6 +67,8 @@ beforeAll(async () => {
     publicacion(PUB.mateoTrial, HUGO, CUENTA_MATEO, ID.mateo, 'trial', '2026-12-05T12:00:00Z'),
     publicacion(PUB.luciaFeed, HUGO, CUENTA_LUCIA, ID.lucia, 'feed', '2026-11-15T12:00:00Z'),
     publicacion(PUB.anaTrial, CRIS, CUENTA_ANA, ID.ana, 'trial', hoy),
+    publicacion(PUB.mateoFijado, HUGO, CUENTA_MATEO, ID.mateo, 'fijado', '2026-11-12T12:00:00Z'),
+    publicacion(PUB.mateoCarrusel, HUGO, CUENTA_MATEO, ID.mateo, 'carrusel', '2026-12-08T12:00:00Z'),
   ]);
   if (r1.error) throw new Error(r1.error.message);
   const r2 = await sb.from('metrica').insert([
@@ -61,6 +78,9 @@ beforeAll(async () => {
     lectura(PUB.mateoTrial, 1, '2026-12-20T12:00:00Z', 500),
     lectura(PUB.luciaFeed, 1, '2026-11-20T12:00:00Z', 2000),
     lectura(PUB.luciaFeed, 2, '2026-12-10T12:00:00Z', 2500),
+    lectura(PUB.mateoFijado, 1, '2026-11-30T12:00:00Z', 100),
+    lectura(PUB.mateoFijado, 2, '2026-12-20T12:00:00Z', 800),
+    lectura(PUB.mateoCarrusel, 1, '2026-12-20T12:00:00Z', 300),
   ]);
   if (r2.error) throw new Error(r2.error.message);
   await ajustar({ tarifa_por_mil: 1, trials_cuentan_pago: true });
@@ -95,6 +115,25 @@ describe('calcular_pagos: vistas ganadas en el mes', () => {
     await luis.rpc('calcular_pagos', { mes: DIC });
     expect((await fila(HUGO, ID.mateo, DIC))!.vistas).toBe(3000);
     await ajustar({ trials_cuentan_pago: true });
+  });
+
+  it('un fijado y un carrusel con vistas ganadas en el mes no suman al pago (ni a publicaciones); el feed sí', async () => {
+    await ajustar({ trials_cuentan_pago: false });
+    const luis = await entrarComo('luis@prueba.local');
+    expect((await luis.rpc('calcular_pagos', { mes: DIC })).error).toBeNull();
+    // Diciembre de mateo: feed 4000 − 1000 = 3000; fijado (+700) y carrusel (+300) fuera; trial fuera con el ajuste a false.
+    expect(await fila(HUGO, ID.mateo, DIC)).toMatchObject({ vistas: 3000, importe: 3, publicaciones: await delMesDeMateo(['feed']) });
+    // Noviembre: solo la primera lectura del feed (1000); la del fijado (100) no cuenta.
+    await luis.rpc('calcular_pagos', { mes: NOV });
+    expect(await fila(HUGO, ID.mateo, NOV)).toMatchObject({ vistas: 1000, publicaciones: 1 });
+    await ajustar({ trials_cuentan_pago: true });
+  });
+
+  it('con trials_cuentan_pago = true cuentan feed + trial, pero fijado y carrusel siguen fuera', async () => {
+    await ajustar({ trials_cuentan_pago: true });
+    const luis = await entrarComo('luis@prueba.local');
+    await luis.rpc('calcular_pagos', { mes: DIC });
+    expect(await fila(HUGO, ID.mateo, DIC)).toMatchObject({ vistas: 3500, importe: 3.5, publicaciones: await delMesDeMateo(['feed', 'trial']) });
   });
 
   it('el primer mes cuenta desde 0 (sin lectura anterior)', async () => {

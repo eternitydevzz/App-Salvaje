@@ -72,6 +72,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"clave_mcp": {
+                  Row: {
+                    "caduca_en": string | null,"creada_por": string | null,"creado_en": string,"eliminado_en": string | null,"final": string,"hash": string,"id": string,"nombre": string,"permisos": (string)[],"persona_id": string,"revocada_en": string | null,"ultimo_uso": string | null,"ventana_inicio": string | null,"ventana_usos": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "caduca_en"?: string | null,"creada_por"?: string | null,"creado_en"?: string,"eliminado_en"?: string | null,"final": string,"hash": string,"id"?: string,"nombre": string,"permisos": (string)[],"persona_id": string,"revocada_en"?: string | null,"ultimo_uso"?: string | null,"ventana_inicio"?: string | null,"ventana_usos"?: number
+                  }
+                  Update: {
+                    "caduca_en"?: string | null,"creada_por"?: string | null,"creado_en"?: string,"eliminado_en"?: string | null,"final"?: string,"hash"?: string,"id"?: string,"nombre"?: string,"permisos"?: (string)[],"persona_id"?: string,"revocada_en"?: string | null,"ultimo_uso"?: string | null,"ventana_inicio"?: string | null,"ventana_usos"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "clave_mcp_creada_por_fkey"
+      columns: ["creada_por"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "clave_mcp_persona_id_fkey"
+      columns: ["persona_id"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"cliente": {
                   Row: {
                     "creado_en": string,"datos_marca": NonNullable<Json>,"eliminado_en": string | null,"id": string,"logo_url": string | null,"nombre": string
@@ -164,6 +190,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"envio_revision": {
+                  Row: {
+                    "cliente_id": string,"clipper_id": string,"comentario": string | null,"creado_en": string,"cuenta_social_id": string,"eliminado_en": string | null,"enlace_drive": string,"estado": string,"id": string,"revisado_en": string | null,"revisado_por": string | null,"tipo": string,"version_ids": (string)[]
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cliente_id": string,"clipper_id": string,"comentario"?: string | null,"creado_en"?: string,"cuenta_social_id": string,"eliminado_en"?: string | null,"enlace_drive": string,"estado"?: string,"id"?: string,"revisado_en"?: string | null,"revisado_por"?: string | null,"tipo"?: string,"version_ids": (string)[]
+                  }
+                  Update: {
+                    "cliente_id"?: string,"clipper_id"?: string,"comentario"?: string | null,"creado_en"?: string,"cuenta_social_id"?: string,"eliminado_en"?: string | null,"enlace_drive"?: string,"estado"?: string,"id"?: string,"revisado_en"?: string | null,"revisado_por"?: string | null,"tipo"?: string,"version_ids"?: (string)[]
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "envio_revision_cliente_id_fkey"
+      columns: ["cliente_id"]
+isOneToOne: false
+      referencedRelation: "cliente"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "envio_revision_clipper_id_fkey"
+      columns: ["clipper_id"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "envio_revision_cuenta_social_id_fkey"
+      columns: ["cuenta_social_id"]
+isOneToOne: false
+      referencedRelation: "cuenta_social"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "envio_revision_revisado_por_fkey"
+      columns: ["revisado_por"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"error_app": {
                   Row: {
                     "arreglado_en": string | null,"cliente_id": string | null,"codigo": string | null,"creado_en": string,"eliminado_en": string | null,"id": string,"persona_id": string | null,"sitio": string,"texto": string
@@ -190,6 +254,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"estilo_publicado": {
+                  Row: {
+                    "actualizado_en": string,"ambito": string,"carpeta": string,"cliente_id": string | null,"creado_en": string,"eliminado_en": string | null,"id": string,"nombre": string,"publicado_por": string,"ruta_storage": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actualizado_en"?: string,"ambito": string,"carpeta": string,"cliente_id"?: string | null,"creado_en"?: string,"eliminado_en"?: string | null,"id"?: string,"nombre": string,"publicado_por": string,"ruta_storage": string,"version"?: number
+                  }
+                  Update: {
+                    "actualizado_en"?: string,"ambito"?: string,"carpeta"?: string,"cliente_id"?: string | null,"creado_en"?: string,"eliminado_en"?: string | null,"id"?: string,"nombre"?: string,"publicado_por"?: string,"ruta_storage"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "estilo_publicado_cliente_id_fkey"
+      columns: ["cliente_id"]
+isOneToOne: false
+      referencedRelation: "cliente"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "estilo_publicado_publicado_por_fkey"
+      columns: ["publicado_por"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"evento_clip": {
                   Row: {
                     "cliente_id": string,"clip_id": string,"creado_en": string,"eliminado_en": string | null,"id": string,"ocurrido_en": string,"persona_id": string,"tipo": string
@@ -210,6 +300,58 @@ isOneToOne: false
       referencedColumns: ["id"]
     },{
       foreignKeyName: "evento_clip_persona_id_fkey"
+      columns: ["persona_id"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"leccion": {
+                  Row: {
+                    "cliente_id": string | null,"creado_en": string,"creado_por": string | null,"duracion": string,"eliminado_en": string | null,"id": string,"mapa": NonNullable<Json>,"orden": number,"pasos": NonNullable<Json>,"resumen": string,"titulo": string,"video_url": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cliente_id"?: string | null,"creado_en"?: string,"creado_por"?: string | null,"duracion"?: string,"eliminado_en"?: string | null,"id"?: string,"mapa"?: NonNullable<Json>,"orden"?: number,"pasos"?: NonNullable<Json>,"resumen"?: string,"titulo": string,"video_url"?: string | null
+                  }
+                  Update: {
+                    "cliente_id"?: string | null,"creado_en"?: string,"creado_por"?: string | null,"duracion"?: string,"eliminado_en"?: string | null,"id"?: string,"mapa"?: NonNullable<Json>,"orden"?: number,"pasos"?: NonNullable<Json>,"resumen"?: string,"titulo"?: string,"video_url"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "leccion_cliente_id_fkey"
+      columns: ["cliente_id"]
+isOneToOne: false
+      referencedRelation: "cliente"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "leccion_creado_por_fkey"
+      columns: ["creado_por"]
+isOneToOne: false
+      referencedRelation: "persona"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"leccion_vista": {
+                  Row: {
+                    "creado_en": string,"eliminado_en": string | null,"id": string,"leccion_id": string,"persona_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "creado_en"?: string,"eliminado_en"?: string | null,"id": string,"leccion_id": string,"persona_id"?: string
+                  }
+                  Update: {
+                    "creado_en"?: string,"eliminado_en"?: string | null,"id"?: string,"leccion_id"?: string,"persona_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "leccion_vista_leccion_id_fkey"
+      columns: ["leccion_id"]
+isOneToOne: false
+      referencedRelation: "leccion"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "leccion_vista_persona_id_fkey"
       columns: ["persona_id"]
 isOneToOne: false
       referencedRelation: "persona"
@@ -265,6 +407,26 @@ isOneToOne: false
       columns: ["publicacion_id"]
 isOneToOne: false
       referencedRelation: "publicacion"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"onboarding_progreso": {
+                  Row: {
+                    "actualizado_en": string,"creado_en": string,"eliminado_en": string | null,"hechos": NonNullable<Json>,"id": string,"persona_id": string,"plataforma": string,"pospuesto": boolean
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actualizado_en"?: string,"creado_en"?: string,"eliminado_en"?: string | null,"hechos"?: NonNullable<Json>,"id": string,"persona_id"?: string,"plataforma"?: string,"pospuesto"?: boolean
+                  }
+                  Update: {
+                    "actualizado_en"?: string,"creado_en"?: string,"eliminado_en"?: string | null,"hechos"?: NonNullable<Json>,"id"?: string,"persona_id"?: string,"plataforma"?: string,"pospuesto"?: boolean
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "onboarding_progreso_persona_id_fkey"
+      columns: ["persona_id"]
+isOneToOne: true
+      referencedRelation: "persona"
       referencedColumns: ["id"]
     }
                   ]
@@ -366,13 +528,47 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"version_esquema": {
+                  Row: {
+                    "aplicada_en": string,"huella": string,"nombre": string,"tipo": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "aplicada_en"?: string,"huella": string,"nombre": string,"tipo": string
+                  }
+                  Update: {
+                    "aplicada_en"?: string,"huella"?: string,"nombre"?: string,"tipo"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 }
           }
           Views: {
             [_ in never]: never
           }
           Functions: {
-            "aprobar_solicitud":
+            "aprobar_envio":
+{ Args: { "envio": string }; Returns: {
+              "actualizado_en": string,
+"cliente_id": string,
+"creado_en": string,
+"datos": NonNullable<Json>,
+"ejecuta": string,
+"eliminado_en": string | null,
+"estado": string,
+"id": string,
+"pedido_por": string,
+"resultado": Json | null,
+"tipo": string
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "encargo"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
+"aprobar_solicitud":
 { Args: { "cliente": string,"rol": string,"solicitud": string }; Returns: undefined
                            },
 "calcular_pagos":
@@ -384,17 +580,67 @@ isOneToOne: false
 "comprobar_rol_dado":
 { Args: { "cliente": string,"rol": string }; Returns: undefined
                            },
+"crea_lecciones":
+{ Args: { "cliente": string }; Returns: boolean
+                           },
+"crear_clave_mcp":
+{ Args: { "dias"?: number,"nombre": string,"permisos": (string)[],"persona": string }; Returns: string
+                           },
+"crear_cliente":
+{ Args: { "nombre": string }; Returns: string
+                           },
+"dar_check":
+{ Args: { "cliente": string,"persona": string }; Returns: undefined
+                           },
 "dar_membresia":
 { Args: { "cliente": string,"persona": string,"responsable": string,"rol": string }; Returns: undefined
                            },
+"envio_para_revisar":
+{ Args: { "envio": string }; Returns: {
+              "cliente_id": string,
+"clipper_id": string,
+"comentario": string | null,
+"creado_en": string,
+"cuenta_social_id": string,
+"eliminado_en": string | null,
+"enlace_drive": string,
+"estado": string,
+"id": string,
+"revisado_en": string | null,
+"revisado_por": string | null,
+"tipo": string,
+"version_ids": (string)[]
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "envio_revision"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
 "es_superadmin":
 { Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"fijar_destino_metricas":
+{ Args: { "clave": string,"url": string }; Returns: undefined
+                           },
+"ganado_en":
+{ Args: { "cliente": string,"desde": string,"hasta": string }; Returns: {
+              "cliente_id": string,"comentarios": number,"compartidos": number,"cuenta_social_id": string,"likes": number,"persona_id": string,"publicacion_id": string,"publicada_en": string,"tipo": string,"vistas": number
+            }[]
                            },
 "guardar_clave_zernio":
 { Args: { "clave": string }; Returns: undefined
                            },
 "invitar":
 { Args: { "cliente": string,"email": string,"rol": string }; Returns: undefined
+                           },
+"kpis":
+{ Args: { "cliente": string,"desde": string,"hasta": string }; Returns: {
+              "comentarios": number,"compartidos": number,"cuentas_activas": number,"editados": number,"likes": number,"pegando": number,"subidos": number,"vistas": number
+            }[]
+                           },
+"lanzar_metricas_hora":
+{ Args: Record<PropertyKey, never>; Returns: number
                            },
 "leer_clave_zernio":
 { Args: { "persona": string }; Returns: string
@@ -410,14 +656,39 @@ isOneToOne: false
               "clips": number,"meta_clips": number,"meta_trials": number,"trials": number
             }[]
                            },
+"metricas_por":
+{ Args: { "cliente": string,"desde": string,"hasta": string,"por": string }; Returns: {
+              "clave": string,"comentarios": number,"compartidos": number,"likes": number,"nombre": string,"publicada_en": string,"publicados": number,"red": string,"tipo": string,"vistas": number
+            }[]
+                           },
 "nuevo_ulid":
 { Args: Record<PropertyKey, never>; Returns: string
+                           },
+"pedir_cambios":
+{ Args: { "comentario": string,"envio": string }; Returns: undefined
                            },
 "primer_dia":
 { Args: { "mes": string }; Returns: string
                            },
+"publicaciones_de_cuenta":
+{ Args: { "cuenta": string,"desde": string }; Returns: {
+              "huella_dhash": string,"id": string,"publicada_en": string,"tipo": string
+            }[]
+                           },
 "puede_dar_rol":
 { Args: { "cliente": string,"rol": string }; Returns: boolean
+                           },
+"puede_publicar_estilo":
+{ Args: { "cliente": string }; Returns: boolean
+                           },
+"puede_revisar":
+{ Args: { "cliente": string }; Returns: boolean
+                           },
+"quitar_de_cliente":
+{ Args: { "cliente": string,"persona": string }; Returns: undefined
+                           },
+"rechazar_solicitud":
+{ Args: { "solicitud": string }; Returns: undefined
                            },
 "responsable_para":
 { Args: { "cliente": string,"rol": string }; Returns: string
@@ -426,6 +697,9 @@ isOneToOne: false
 { Args: { "cliente": string,"desde": string,"hasta": string }; Returns: {
               "clips": number,"cuentas": number,"en_prueba": boolean,"nombre": string,"persona_id": string,"trials": number,"vistas": number
             }[]
+                           },
+"revocar_clave_mcp":
+{ Args: { "id": string }; Returns: undefined
                            },
 "rol_en":
 { Args: { "cliente": string }; Returns: string
@@ -450,8 +724,20 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"usar_clave_mcp":
+{ Args: { "clave": string }; Returns: Json
+                           },
+"ve_estilos_de":
+{ Args: { "cliente": string }; Returns: boolean
+                           },
+"ve_formacion":
+{ Args: { "cliente": string }; Returns: boolean
+                           },
 "ve_todo_el_cliente":
 { Args: { "cliente": string }; Returns: boolean
+                           },
+"version_esquema_actual":
+{ Args: Record<PropertyKey, never>; Returns: string
                            }
           }
           Enums: {

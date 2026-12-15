@@ -5,6 +5,7 @@ import { nuevoId } from "../ulid";
 import { ahoraIso } from "../fechas";
 import { hayCentral } from "./config";
 import { crearClienteCentral } from "./cliente";
+import { registrarError } from "../registro";
 import type { TablaBandeja } from "./tipos";
 
 /** Encola una fila para el central. En modo local no hace nada (la v1 no cambia). */
@@ -75,6 +76,9 @@ export function alTerminarVersiones(db: Database.Database, d: { trabajo_id: stri
 }
 
 const POR_PASADA = 500;
+/** F1c: una fila que el central rechaza (error con código de Postgres) deja de reintentarse al llegar a este número de intentos. */
+export const MAX_INTENTOS_BANDEJA = 10;
+export const SITIO_BANDEJA = "central.bandeja";
 /**
  * Contrato del central (desvío de A): actividad y errores solo se insertan (ON CONFLICT DO NOTHING: la RLS no deja
  * actualizarlos); el resto, upsert normal por id (la segunda vez actualiza la fila).
@@ -92,27 +96,84 @@ export function vaciarBandeja(db: Database.Database, token: string): Promise<{ e
   return p;
 }
 
+interface FilaBandeja {
+  id: string;
+  tabla: string;
+  fila: string;
+  intentos: number;
+}
+
+/** `sub` del JWT del central, sin comprobar la firma (solo para saber a quién anotar el error). */
+function subDe(token: string): string | null {
+  try {
+    const sub = (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { sub?: unknown }).sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * La fila descartada va a Logs → Errores (sitio «central.bandeja», con el código de Postgres). Se anota en su cliente y
+ * a nombre de su persona si están en este equipo; si no, en el primer cliente local y a nombre de quien tiene la sesión.
+ */
+function anotarRechazo(db: Database.Database, token: string, f: FilaBandeja, codigo: string, motivo: string): void {
+  let fila: Record<string, unknown> = {};
+  try {
+    fila = JSON.parse(f.fila) as Record<string, unknown>;
+  } catch {
+    /* la fila ya no se puede leer: se anota igual */
+  }
+  // Un error de la propia bandeja que el central rechaza no vuelve a la bandeja (así no hay un bucle sin fin).
+  if (f.tabla === "error_app" && fila.sitio === SITIO_BANDEJA) return;
+  const existe = (tabla: "marca" | "persona", id: unknown) => typeof id === "string" && !!db.prepare(`SELECT 1 FROM ${tabla} WHERE id = ?`).get(id);
+  const candidatoMarca = f.tabla === "cliente" ? fila.id : fila.cliente_id;
+  const marca_id = existe("marca", candidatoMarca)
+    ? (candidatoMarca as string)
+    : ((db.prepare("SELECT id FROM marca WHERE eliminado_en IS NULL ORDER BY id LIMIT 1").get() as { id: string } | undefined)?.id ?? null);
+  const yo = subDe(token);
+  const persona_id = existe("persona", fila.persona_id) ? (fila.persona_id as string) : existe("persona", yo) ? yo : null;
+  const texto = `El servidor central ha rechazado ${MAX_INTENTOS_BANDEJA} veces una fila de «${f.tabla}» (${String(fila.id ?? f.id)}) y deja de reintentarse. Código ${codigo}: ${motivo}`;
+  if (!marca_id || !persona_id) {
+    console.error(`[mclips] ${SITIO_BANDEJA}: ${texto}`);
+    return;
+  }
+  registrarError(db, { marca_id, persona_id, sitio: SITIO_BANDEJA, texto, codigo });
+}
+
 async function vaciar(db: Database.Database, token: string): Promise<{ enviadas: number; fallidas: number }> {
-  const filas = db.prepare("SELECT id, tabla, fila FROM bandeja_central ORDER BY id LIMIT ?").all(POR_PASADA) as { id: string; tabla: string; fila: string }[];
+  const filas = db.prepare("SELECT id, tabla, fila, intentos FROM bandeja_central ORDER BY id LIMIT ?").all(POR_PASADA) as FilaBandeja[];
   if (!filas.length) return { enviadas: 0, fallidas: 0 };
   const central = crearClienteCentral(token);
   let enviadas = 0;
   let fallidas = 0;
   for (const f of filas) {
     let error: string | null = null;
+    // Código de Postgres (o de PostgREST) cuando el central RECHAZA la fila; vacío si es la red la que falla.
+    let codigo = "";
     try {
       const r = await central.from(f.tabla).upsert(JSON.parse(f.fila), { onConflict: "id", ignoreDuplicates: SOLO_INSERTAR.has(f.tabla) });
-      if (r.error) error = r.error.message || String(r.error.code ?? "error");
+      if (r.error) {
+        error = r.error.message || String(r.error.code ?? "error");
+        codigo = String(r.error.code ?? "");
+      }
     } catch (e) {
       error = (e as Error)?.message || String(e);
     }
     if (error === null) {
       db.prepare("DELETE FROM bandeja_central WHERE id = ?").run(f.id);
       enviadas += 1;
-    } else {
-      db.prepare("UPDATE bandeja_central SET intentos = intentos + 1, ultimo_error = ?, actualizado_en = ? WHERE id = ?").run(error.slice(0, 500), ahoraIso(), f.id);
-      fallidas += 1;
+      continue;
     }
+    fallidas += 1;
+    const intentos = f.intentos + 1;
+    // F1c: un fallo de red nunca la saca (espera a que vuelva la red); un rechazo, al décimo intento va a Errores.
+    if (codigo && intentos >= MAX_INTENTOS_BANDEJA) {
+      db.prepare("DELETE FROM bandeja_central WHERE id = ?").run(f.id);
+      anotarRechazo(db, token, f, codigo, error);
+      continue;
+    }
+    db.prepare("UPDATE bandeja_central SET intentos = ?, ultimo_error = ?, actualizado_en = ? WHERE id = ?").run(intentos, error.slice(0, 500), ahoraIso(), f.id);
   }
   return { enviadas, fallidas };
 }

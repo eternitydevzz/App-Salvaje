@@ -1,0 +1,183 @@
+// F4a · Revisión y brutos compartidos (V2-FR-029–031), contra el Supabase local y sin la app.
+// envio_revision, pedir_cambios, aprobar_envio, dar_check y la RLS de bruto_enlace (el usuario también comparte).
+import { afterAll, describe, expect, it } from 'vitest';
+import { clienteServicio, CRIS, entrarComo, HUGO } from './ayuda.ts';
+
+const ID = {
+  navarro: '00000000-0000-4000-a000-000000000003',
+  mateo: '00000000-0000-4000-a000-000000000005',
+  lucia: '00000000-0000-4000-a000-000000000006',
+  ana: '00000000-0000-4000-a000-000000000007',
+  hugo: '00000000-0000-4000-a000-000000000008',
+};
+const CUENTA_MATEO = '01JCUENTAHUGOMATEO0000000';
+const CUENTA_ANA = '01JCUENTACRISANA00000000';
+const DRIVE = 'https://drive.google.com/drive/folders/mateo-envio-1';
+const VERSIONES = ['01JVREV1', '01JVREV2', '01JVREV3', '01JVREV4', '01JVREV5'];
+
+const envios: string[] = [];
+const brutos: string[] = [];
+
+afterAll(async () => {
+  const sb = clienteServicio();
+  if (envios.length) {
+    await sb.from('encargo').delete().in('datos->>envio_id', envios);
+    await sb.from('envio_revision').delete().in('id', envios);
+  }
+  if (brutos.length) await sb.from('bruto_enlace').delete().in('id', brutos);
+  await sb.from('membresia').update({ en_prueba: true }).eq('persona_id', ID.mateo).eq('cliente_id', HUGO);
+});
+
+/** mateo (clipper en prueba de Hugo) envía 5 versiones con su enlace de Drive. */
+async function enviarDeMateo(): Promise<string> {
+  const mateo = await entrarComo('mateo@prueba.local');
+  const r = await mateo
+    .from('envio_revision')
+    .insert({ cliente_id: HUGO, clipper_id: ID.mateo, cuenta_social_id: CUENTA_MATEO, version_ids: VERSIONES, enlace_drive: DRIVE })
+    .select('id, estado')
+    .single();
+  expect(r.error).toBeNull();
+  expect(r.data!.estado).toBe('pendiente');
+  envios.push(r.data!.id);
+  return r.data!.id;
+}
+
+describe('envio_revision', () => {
+  it('mateo envía 5 versiones y navarro (director) lo ve en su Revisión con el enlace de Drive', async () => {
+    const id = await enviarDeMateo();
+    const navarro = await entrarComo('navarro@prueba.local');
+    const { data, error } = await navarro.from('envio_revision').select('id, clipper_id, version_ids, enlace_drive, estado').eq('id', id).single();
+    expect(error).toBeNull();
+    expect(data).toEqual({ id, clipper_id: ID.mateo, version_ids: VERSIONES, enlace_drive: DRIVE, estado: 'pendiente' });
+  });
+
+  it('lucia (otro clipper) y ana (otro cliente) no ven el envío de mateo', async () => {
+    const id = await enviarDeMateo();
+    for (const quien of ['lucia@prueba.local', 'ana@prueba.local']) {
+      const { data } = await (await entrarComo(quien)).from('envio_revision').select('id').eq('id', id);
+      expect(data).toEqual([]);
+    }
+  });
+
+  it('nadie envía a nombre de otro ni ya aprobado, y el clipper no cambia su envío a mano', async () => {
+    const lucia = await entrarComo('lucia@prueba.local');
+    const ajeno = await lucia.from('envio_revision').insert({ cliente_id: HUGO, clipper_id: ID.mateo, cuenta_social_id: CUENTA_MATEO, version_ids: VERSIONES, enlace_drive: DRIVE });
+    expect(ajeno.error?.code).toBe('42501');
+    const mateo = await entrarComo('mateo@prueba.local');
+    const aprobado = await mateo
+      .from('envio_revision')
+      .insert({ cliente_id: HUGO, clipper_id: ID.mateo, cuenta_social_id: CUENTA_MATEO, version_ids: VERSIONES, enlace_drive: DRIVE, estado: 'aprobado' });
+    expect(aprobado.error?.code).toBe('42501');
+    const id = await enviarDeMateo();
+    await mateo.from('envio_revision').update({ estado: 'aprobado' }).eq('id', id);
+    const { data } = await clienteServicio().from('envio_revision').select('estado').eq('id', id).single();
+    expect(data!.estado).toBe('pendiente');
+  });
+
+  it('la cuenta tiene que ser del mismo cliente', async () => {
+    const mateo = await entrarComo('mateo@prueba.local');
+    const r = await mateo.from('envio_revision').insert({ cliente_id: HUGO, clipper_id: ID.mateo, cuenta_social_id: CUENTA_ANA, version_ids: VERSIONES, enlace_drive: DRIVE });
+    expect(r.error).not.toBeNull();
+  });
+});
+
+describe('pedir_cambios', () => {
+  it('navarro pide cambios con comentario y mateo lo ve', async () => {
+    const id = await enviarDeMateo();
+    const navarro = await entrarComo('navarro@prueba.local');
+    expect((await navarro.rpc('pedir_cambios', { envio: id, comentario: 'El gancho de la v3 es flojo' })).error).toBeNull();
+    const mateo = await entrarComo('mateo@prueba.local');
+    const { data } = await mateo.from('envio_revision').select('estado, comentario, revisado_por').eq('id', id).single();
+    expect(data).toEqual({ estado: 'cambios', comentario: 'El gancho de la v3 es flojo', revisado_por: ID.navarro });
+  });
+
+  it('un clipper no puede pedir cambios (42501) y un envío ya revisado no se vuelve a revisar (22023)', async () => {
+    const id = await enviarDeMateo();
+    const lucia = await entrarComo('lucia@prueba.local');
+    expect((await lucia.rpc('pedir_cambios', { envio: id, comentario: 'x' })).error?.code).toBe('42501');
+    const navarro = await entrarComo('navarro@prueba.local');
+    expect((await navarro.rpc('pedir_cambios', { envio: id, comentario: null })).error).toBeNull();
+    expect((await navarro.rpc('aprobar_envio', { envio: id })).error?.code).toBe('22023');
+  });
+});
+
+describe('aprobar_envio', () => {
+  it('«Aprobar y publicar» crea un encargo publicar por versión, que ejecuta mateo', async () => {
+    const id = await enviarDeMateo();
+    const navarro = await entrarComo('navarro@prueba.local');
+    const r = await navarro.rpc('aprobar_envio', { envio: id });
+    expect(r.error).toBeNull();
+    const encargos = r.data as { ejecuta: string; pedido_por: string; tipo: string; estado: string; cliente_id: string; datos: Record<string, unknown> }[];
+    expect(encargos).toHaveLength(5);
+    for (const e of encargos) {
+      expect(e).toMatchObject({ ejecuta: ID.mateo, pedido_por: ID.navarro, tipo: 'publicar', estado: 'pendiente', cliente_id: HUGO });
+      expect(e.datos).toMatchObject({ cuenta_social_id: CUENTA_MATEO, tipo: 'trial', envio_id: id });
+    }
+    expect(encargos.map((e) => e.datos.version_id).sort()).toEqual(VERSIONES);
+    const mateo = await entrarComo('mateo@prueba.local');
+    const { data } = await mateo.from('envio_revision').select('estado').eq('id', id).single();
+    expect(data!.estado).toBe('aprobado');
+    const tomados = await mateo.rpc('tomar_encargos');
+    expect((tomados.data as { datos: { envio_id: string } }[]).filter((e) => e.datos.envio_id === id)).toHaveLength(5);
+  });
+
+  it('un clipper que llama a aprobar_envio recibe 42501, y no se crea ningún encargo', async () => {
+    const id = await enviarDeMateo();
+    const mateo = await entrarComo('mateo@prueba.local');
+    expect((await mateo.rpc('aprobar_envio', { envio: id })).error?.code).toBe('42501');
+    const { data } = await clienteServicio().from('encargo').select('id').eq('datos->>envio_id', id);
+    expect(data).toEqual([]);
+  });
+
+  it('el usuario y el admin_clippers tampoco aprueban; un envío que no existe da P0002', async () => {
+    const id = await enviarDeMateo();
+    for (const quien of ['hugo@prueba.local', 'coord@prueba.local']) {
+      expect((await (await entrarComo(quien)).rpc('aprobar_envio', { envio: id })).error?.code).toBe('42501');
+    }
+    const navarro = await entrarComo('navarro@prueba.local');
+    expect((await navarro.rpc('aprobar_envio', { envio: '01JNOEXISTE000000000000000' })).error?.code).toBe('P0002');
+  });
+});
+
+describe('dar_check', () => {
+  it('navarro da el check: mateo deja de estar en prueba', async () => {
+    const navarro = await entrarComo('navarro@prueba.local');
+    expect((await navarro.rpc('dar_check', { persona: ID.mateo, cliente: HUGO })).error).toBeNull();
+    const mateo = await entrarComo('mateo@prueba.local');
+    const { data } = await mateo.from('membresia').select('en_prueba').eq('persona_id', ID.mateo).eq('cliente_id', HUGO).single();
+    expect(data!.en_prueba).toBe(false);
+  });
+
+  it('un clipper no se da el check a sí mismo (42501); en otro cliente tampoco', async () => {
+    await clienteServicio().from('membresia').update({ en_prueba: true }).eq('persona_id', ID.mateo).eq('cliente_id', HUGO);
+    const mateo = await entrarComo('mateo@prueba.local');
+    expect((await mateo.rpc('dar_check', { persona: ID.mateo, cliente: HUGO })).error?.code).toBe('42501');
+    const navarro = await entrarComo('navarro@prueba.local');
+    expect((await navarro.rpc('dar_check', { persona: ID.ana, cliente: CRIS })).error?.code).toBe('42501');
+    expect((await navarro.rpc('dar_check', { persona: ID.hugo, cliente: HUGO })).error?.code).toBe('P0002');
+  });
+});
+
+describe('bruto_enlace (V2-FR-029)', () => {
+  it('hugo (usuario) pega un enlace de YouTube y mateo lo ve; ana no', async () => {
+    const hugo = await entrarComo('hugo@prueba.local');
+    const r = await hugo
+      .from('bruto_enlace')
+      .insert({ cliente_id: HUGO, persona_id: ID.hugo, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', titulo: 'Directo del martes' })
+      .select('id')
+      .single();
+    expect(r.error).toBeNull();
+    brutos.push(r.data!.id);
+    const mateo = await entrarComo('mateo@prueba.local');
+    const { data } = await mateo.from('bruto_enlace').select('id, url, titulo').eq('id', r.data!.id);
+    expect(data).toEqual([{ id: r.data!.id, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', titulo: 'Directo del martes' }]);
+    const ana = await entrarComo('ana@prueba.local');
+    expect((await ana.from('bruto_enlace').select('id').eq('id', r.data!.id)).data).toEqual([]);
+  });
+
+  it('nadie comparte a nombre de otro ni en un cliente ajeno', async () => {
+    const hugo = await entrarComo('hugo@prueba.local');
+    expect((await hugo.from('bruto_enlace').insert({ cliente_id: HUGO, persona_id: ID.mateo, url: 'https://youtu.be/x' })).error).not.toBeNull();
+    expect((await hugo.from('bruto_enlace').insert({ cliente_id: CRIS, persona_id: ID.hugo, url: 'https://youtu.be/x' })).error).not.toBeNull();
+  });
+});

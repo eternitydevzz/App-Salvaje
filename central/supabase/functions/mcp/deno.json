@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "@/": "../../../../app/src/"
+  },
+  "unstable": ["sloppy-imports"]
+}

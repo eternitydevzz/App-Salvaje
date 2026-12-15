@@ -33,6 +33,48 @@ export function descripcionFinal(descripcion: string, hashtags: string[]): strin
   return `${descripcion.trim()}\n\n${hashtags.join(" ")}`;
 }
 
+// ── V2-FR-025: descripciones por plataforma. Límites de las redes (documentación pública; [sin comprobar] con Zernio). ──
+export type RedSocial = "instagram" | "tiktok" | "youtube" | "facebook";
+export const LIMITES_RED = { instagram: MAX_DESCRIPCION, tiktok: 2200, youtube: 5000, facebook: 63206, youtube_titulo: 100 } as const;
+
+/** Por qué no vale un texto para esa red (null si vale). En Instagram, además, gancho de 4 a 9 palabras sin emojis y 5 hashtags. */
+export function motivoDescripcionRed(red: RedSocial, a: { gancho: string | null; texto: string }): string | null {
+  const limite = LIMITES_RED[red];
+  if (a.texto.length > limite) return `texto de ${a.texto.length} caracteres (el máximo en ${red} es ${limite})`;
+  if (red === "instagram") {
+    const g = a.gancho ?? "";
+    const n = contarPalabras(g);
+    if (n < GANCHO_PALABRAS.min || n > GANCHO_PALABRAS.max) return `gancho de ${n} palabras (de ${GANCHO_PALABRAS.min} a ${GANCHO_PALABRAS.max})`;
+    if (EMOJI.test(g)) return "gancho con emojis";
+    const hashtags = a.texto.split(/\s+/).filter((p) => HASHTAG.test(p));
+    if (hashtags.length !== NUM_HASHTAGS) return `hacen falta ${NUM_HASHTAGS} hashtags (hay ${hashtags.length})`;
+  }
+  if (red === "youtube" && a.gancho && a.gancho.length > LIMITES_RED.youtube_titulo) return `título de ${a.gancho.length} caracteres (el máximo en YouTube es ${LIMITES_RED.youtube_titulo})`;
+  return null;
+}
+
+/** Recorta un texto a `max` caracteres sin perder la línea final de hashtags (el cuerpo acaba en «…»). */
+function recortar(texto: string, max: number): string {
+  if (texto.length <= max) return texto;
+  const m = /\n\n((?:#[^\s#]+\s*)+)$/u.exec(texto);
+  const cola = m ? `\n\n${m[1].trim()}` : "";
+  const cuerpo = m ? texto.slice(0, m.index) : texto;
+  const sitio = Math.max(0, max - cola.length - 1);
+  return `${cuerpo.slice(0, sitio).trimEnd()}…${cola}`.slice(0, max);
+}
+
+/**
+ * El texto (y, en YouTube, el título) que se manda a cada red a partir de la descripción de la versión. Instagram, tal
+ * cual (ya cumple la regla 24). TikTok, YouTube y Facebook: recortado a su límite sin perder los hashtags. El título de
+ * YouTube es el gancho (o la primera línea), hasta 100 caracteres.
+ */
+export function descripcionPorRed(red: RedSocial, a: { gancho: string | null; descripcion: string }): { texto: string; titulo: string | null } {
+  const texto = recortar(a.descripcion, LIMITES_RED[red]);
+  if (red !== "youtube") return { texto, titulo: null };
+  const base = (a.gancho?.trim() || a.descripcion.split("\n")[0] || "").trim();
+  return { texto, titulo: base.slice(0, LIMITES_RED.youtube_titulo) || null };
+}
+
 /** Relleno del cierre cuando la palabra aún no se ha elegido (regla 48): no es una palabra de verdad. */
 const RELLENO_PALABRA = "PALABRA";
 

@@ -1,6 +1,6 @@
-import { Pantalla } from "@/componentes/Pantalla";
+import { Formacion } from "@/componentes/Formacion";
 
-// Reserva de la oleada 2 (Tarea 0): la pantalla de verdad la construye su agente. Solo en modo central sale en el menú.
+// F9 · pantalla Formación (agente A12). Solo en modo central sale en el menú; en modo local la API responde «sin central».
 export default function PaginaFormacion() {
-  return <Pantalla titulo="v2.nav.formacion" />;
+  return <Formacion />;
 }

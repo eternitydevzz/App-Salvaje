@@ -237,10 +237,235 @@ function ClaveNueva({ nombre, clave, alCerrar }: { nombre: string; clave: string
   );
 }
 
+// ---------- v2 (F6): «Claude CLI y MCP» en modo central. Claves mc_live_ del central; solo superadmin. ----------
+
+const PERMISOS_MCP = ["leer_metricas", "leer_clippers", "crear_versiones", "publicar", "gestionar_cuentas", "ver_logs"] as const;
+type PermisoMcp = (typeof PERMISOS_MCP)[number];
+interface ClaveMcp {
+  id: string;
+  nombre: string;
+  persona: string;
+  permisos: string[];
+  mascara: string;
+  estado: "activa" | "revocada" | "caducada";
+  caduca_en: string | null;
+  ultimo_uso: string | null;
+}
+interface DatosClavesMcp {
+  modo: "central";
+  puede_crear: boolean;
+  claves: ClaveMcp[];
+  personas: { id: string; nombre: string; email: string }[];
+  mcp_url?: string;
+}
+
+function FormClaveMcp({ personas, alCrear, alCancelar }: { personas: DatosClavesMcp["personas"]; alCrear: (n: { nombre: string; clave: string }) => void; alCancelar: () => void }) {
+  const { t } = useIdioma();
+  const [nombre, setNombre] = useState("");
+  const [persona, setPersona] = useState("");
+  const [permisos, setPermisos] = useState<PermisoMcp[]>(["leer_metricas", "leer_clippers"]);
+  const [dias, setDias] = useState<"90" | "30" | "nunca">("90");
+  const [creando, setCreando] = useState(false);
+  const [fallo, setFallo] = useState<string | null>(null);
+
+  async function crear(e: React.FormEvent) {
+    e.preventDefault();
+    setFallo(null);
+    if (!nombre.trim()) return setFallo(t("v2.f6.falta_nombre"));
+    if (!persona) return setFallo(t("v2.f6.falta_persona"));
+    if (!permisos.length) return setFallo(t("v2.f6.falta_permiso"));
+    setCreando(true);
+    const r = await llamar<{ clave: string; nombre: string }>("/api/claves-cli", {
+      metodo: "POST",
+      cuerpo: { nombre: nombre.trim(), persona_id: persona, permisos, dias: dias === "nunca" ? null : Number(dias) },
+    });
+    setCreando(false);
+    if (r.error) return setFallo(r.error.codigo === "error_red" ? t("app.error_red") : r.error.mensaje);
+    alCrear({ nombre: r.datos.nombre, clave: r.datos.clave });
+  }
+
+  return (
+    <form className="mt-4 flex flex-col gap-3 rounded-2xl border border-[var(--borde-fuerte)] bg-[var(--solido)] p-4" onSubmit={(e) => void crear(e)} aria-label={t("v2.f6.nueva")}>
+      <h3 className="text-base font-bold">{t("v2.f6.nueva")}</h3>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-semibold text-[var(--texto-2)]">{t("v2.f6.nombre")}</span>
+        <input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} autoComplete="off" placeholder={t("v2.f6.nombre_ejemplo")} />
+      </label>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-semibold text-[var(--texto-2)]">{t("v2.f6.para")}</span>
+        <select value={persona} onChange={(e) => setPersona(e.target.value)}>
+          <option value="">{t("v2.f6.elige_persona")}</option>
+          {personas.map((p) => (
+            <option key={p.id} value={p.id}>{`${p.nombre} · ${p.email}`}</option>
+          ))}
+        </select>
+      </label>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1.5 text-[12px] font-semibold text-[var(--texto-2)]">{t("v2.f6.permisos")}</legend>
+        <div className="flex flex-wrap gap-2">
+          {PERMISOS_MCP.map((p) => (
+            <label key={p} className="chip gris cursor-pointer">
+              <input
+                type="checkbox"
+                className="!w-auto"
+                checked={permisos.includes(p)}
+                onChange={(e) => setPermisos((ya) => (e.target.checked ? [...ya, p] : ya.filter((x) => x !== p)))}
+              />
+              {t(`v2.f6.permiso.${p}`)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-semibold text-[var(--texto-2)]">{t("v2.f6.caduca")}</span>
+        <select value={dias} onChange={(e) => setDias(e.target.value as typeof dias)}>
+          <option value="90">{t("v2.f6.caduca_90")}</option>
+          <option value="30">{t("v2.f6.caduca_30")}</option>
+          <option value="nunca">{t("v2.f6.caduca_nunca")}</option>
+        </select>
+      </label>
+      {fallo && <p role="alert" className="aviso-caja [overflow-wrap:anywhere]">{fallo}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className="btn btn-borde" onClick={alCancelar} disabled={creando}>{t("v2.f6.cancelar")}</button>
+        <button type="submit" className="btn btn-primario" disabled={creando}><KeyRound />{creando ? t("v2.f6.creando") : t("v2.f6.crear")}</button>
+      </div>
+    </form>
+  );
+}
+
+function ClavesMcp({ datos, recargar }: { datos: DatosClavesMcp; recargar: () => void }) {
+  const { t } = useIdioma();
+  const fecha = useFecha();
+  const [abierto, setAbierto] = useState(false);
+  const [nueva, setNueva] = useState<{ nombre: string; clave: string } | null>(null);
+  const [confirmar, setConfirmar] = useState<string | null>(null);
+  const [revocando, setRevocando] = useState(false);
+  const [fallo, setFallo] = useState<string | null>(null);
+
+  async function revocar(id: string) {
+    setRevocando(true);
+    setFallo(null);
+    const r = await llamar(`/api/claves-cli?id=${encodeURIComponent(id)}`, { metodo: "DELETE" });
+    setRevocando(false);
+    setConfirmar(null);
+    if (r.error) return setFallo(r.error.codigo === "error_red" ? t("app.error_red") : r.error.mensaje);
+    recargar();
+  }
+
+  const chipEstado = (e: ClaveMcp["estado"]) => <span className={`chip ${e === "activa" ? "ok" : "gris"}`}>{t(`v2.f6.estado.${e}`)}</span>;
+  const url = datos.mcp_url ?? "https://<central>/functions/v1/mcp";
+  const central = url.replace(/\/functions\/v1\/mcp$/, "");
+
+  return (
+    <>
+      <div className="vidrio tarjeta">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-[260px] flex-1">
+            <div className="titulo-seccion">{t("v2.f6.solo_superadmin")}</div>
+            <h2 className="my-1.5 text-xl font-bold">{t("v2.f6.titulo")}</h2>
+            <p className="sub">{t("v2.f6.sub")}</p>
+          </div>
+          {!abierto && (
+            <button type="button" className="btn btn-primario" onClick={() => { setAbierto(true); setNueva(null); }}><KeyRound />{t("v2.f6.crear")}</button>
+          )}
+        </div>
+        {abierto && (
+          <FormClaveMcp
+            personas={datos.personas}
+            alCancelar={() => setAbierto(false)}
+            alCrear={(n) => {
+              setNueva(n);
+              setAbierto(false);
+              recargar();
+            }}
+          />
+        )}
+        {nueva && <ClaveNueva nombre={nueva.nombre} clave={nueva.clave} alCerrar={() => setNueva(null)} />}
+      </div>
+
+      <div className="vidrio tarjeta">
+        <h3 className="mb-1.5 text-base font-bold">{t("v2.f6.lista")}</h3>
+        {fallo && <p role="alert" className="aviso-caja mb-2 [overflow-wrap:anywhere]">{fallo}</p>}
+        {datos.claves.length === 0 ? (
+          <p className="vacio">{t("v2.f6.vacio")}</p>
+        ) : (
+          <div className="relative overflow-x-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t("v2.f6.col_nombre")}</th>
+                  <th scope="col">{t("v2.f6.col_de")}</th>
+                  <th scope="col">{t("v2.f6.col_permisos")}</th>
+                  <th scope="col">{t("v2.f6.col_clave")}</th>
+                  <th scope="col">{t("v2.f6.col_uso")}</th>
+                  <th scope="col"><span className="sr-only">{t("v2.f6.col_acciones")}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {datos.claves.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <b className="[overflow-wrap:anywhere]">{c.nombre}</b>
+                      <div className="sub mt-0.5 flex flex-wrap items-center gap-1.5">
+                        {chipEstado(c.estado)}
+                        <span>{c.caduca_en ? t("v2.f6.caduca_el", { fecha: fecha(c.caduca_en) }) : t("v2.f6.no_caduca")}</span>
+                      </div>
+                    </td>
+                    <td>{c.persona}</td>
+                    <td>
+                      <span className="flex flex-wrap gap-1">
+                        {c.permisos.map((p) => (
+                          <span key={p} className="chip gris">{PERMISOS_MCP.includes(p as PermisoMcp) ? t(`v2.f6.permiso.${p as PermisoMcp}`) : p}</span>
+                        ))}
+                      </span>
+                    </td>
+                    <td><span className="clave whitespace-nowrap" data-clave-mascara>{c.mascara}</span></td>
+                    <td className="sub">{c.ultimo_uso ? fecha(c.ultimo_uso) : t("v2.f6.sin_uso")}</td>
+                    <td>
+                      {c.estado === "activa" && confirmar !== c.id && (
+                        <button type="button" className="btn btn-peligro btn-peq" onClick={() => setConfirmar(c.id)}><Trash2 className="i14" />{t("v2.f6.revocar")}</button>
+                      )}
+                      {confirmar === c.id && (
+                        <div role="alertdialog" aria-label={t("v2.f6.revocar")} className="aviso-caja flex min-w-[220px] flex-col gap-2">
+                          <span>{t("v2.f6.confirmar_revocar", { nombre: c.nombre })}</span>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" className="btn btn-peligro btn-peq" disabled={revocando} onClick={() => void revocar(c.id)}>
+                              {revocando ? t("v2.f6.revocando") : t("v2.f6.si_revocar")}
+                            </button>
+                            <button type="button" className="btn btn-borde btn-peq" disabled={revocando} onClick={() => setConfirmar(null)}>{t("v2.f6.cancelar")}</button>
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="rejilla g2 items-start">
+        <div className="vidrio tarjeta">
+          <h3 className="mb-2.5 text-base font-bold">{t("v2.f6.por_cli")}</h3>
+          <code className="codigo block whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {`mclips login --central ${central} --clave mc_live_…\nmclips metricas --cliente hugo --dias 7\nmclips versiones crear --cliente hugo --bruto video.mp4 --estilo viral2`}
+          </code>
+        </div>
+        <div className="vidrio tarjeta">
+          <h3 className="mb-2.5 text-base font-bold">{t("v2.f6.por_mcp")}</h3>
+          <code className="codigo block whitespace-pre-wrap [overflow-wrap:anywhere]">{`claude mcp add maestria-clips --transport http ${url} --header "Authorization: Bearer mc_live_…"`}</code>
+          <p className="sub mt-2.5">{t("v2.f6.herramientas")}</p>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function ClavesCli() {
   const { t } = useIdioma();
   const fecha = useFecha();
-  const claves = useCarga<{ claves: ClaveCli[] }>("/api/claves-cli");
+  const claves = useCarga<{ claves: ClaveCli[] } | DatosClavesMcp>("/api/claves-cli");
   const [nombre, setNombre] = useState("");
   const [creando, setCreando] = useState(false);
   const [nueva, setNueva] = useState<{ nombre: string; clave: string } | null>(null);
@@ -272,7 +497,15 @@ function ClavesCli() {
     claves.recargar();
   }
 
-  const lista = claves.carga.cargando ? [] : (claves.carga.datos?.claves ?? []);
+  const datos = claves.carga.cargando ? null : claves.carga.datos;
+  // Modo central (v2): las claves son las mc_live_ del central y solo las ve el superadmin. Mientras recarga (tras crear
+  // o revocar) se siguen enseñando los datos de antes: así ClavesMcp no se desmonta y la clave nueva sigue a la vista.
+  const central = datos && "modo" in datos && datos.modo === "central" ? datos : null;
+  const [ultimoCentral, setUltimoCentral] = useState<DatosClavesMcp | null>(null);
+  if (central && central !== ultimoCentral) setUltimoCentral(central);
+  const vistaCentral = central ?? (claves.carga.cargando ? ultimoCentral : null);
+  if (vistaCentral) return vistaCentral.puede_crear ? <ClavesMcp datos={vistaCentral} recargar={claves.recargar} /> : null;
+  const lista = ((datos as { claves: ClaveCli[] } | null)?.claves ?? []) as ClaveCli[];
   return (
     <div className="vidrio tarjeta">
       <h2 className="flex items-center gap-2 text-base font-bold"><KeyRound />{t("g.cla_titulo")}</h2>

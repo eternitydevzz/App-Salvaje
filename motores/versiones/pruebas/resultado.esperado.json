@@ -30,6 +30,11 @@
   ],
   "datos": {
     "duracion_s": 60.0,
+    "tramos": [
+      [0.0, 20.0],
+      [20.0, 40.0],
+      [40.0, 60.0]
+    ],
     "versiones": [
       {
         "numero": 1,
@@ -47,8 +52,10 @@
           "velocidad": 1.0,
           "recorte_final_s": 0.0,
           "audio": "volume=1.0,highpass=f=80",
-          "color": ""
+          "color": "",
+          "orden_tramos": [0, 1, 2]
         },
+        "gancho": null,
         "intentos": 1
       }
     ]

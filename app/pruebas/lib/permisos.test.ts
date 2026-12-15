@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { puede, quienPuedeInvitar, ACCIONES, type Accion } from "@/lib/permisos";
 import { ROLES, type Rol } from "@/lib/central/tipos";
+import { enlacesDe, menuDe } from "@/componentes/navegacion-v2";
 
 // Copia literal de la tabla «5. Roles» de docs/plan-app-v2.html (una celda = una aserción).
 // Orden de columnas: superadmin, admin, director, admin_clippers, clipper, usuario.
@@ -20,6 +21,9 @@ const TABLA: Record<Accion, [boolean, boolean, boolean, boolean, boolean, boolea
   ver_logs: [true, true, false, false, false, false],
   crear_claves: [true, false, false, false, false, false],
   ajustes_globales: [true, false, false, false, false, false],
+  // Oleada 2 (F9, V2-FR-070): quien tiene «Formación» en su menú y quien crea lecciones.
+  ver_formacion: [true, true, false, true, true, false],
+  crear_lecciones: [true, true, false, true, false, false],
 };
 
 describe("puede(rol, accion): tabla §5 del plan", () => {
@@ -46,6 +50,10 @@ describe("puede(rol, accion): tabla §5 del plan", () => {
   it("en_prueba no afecta a los demás roles ni a las demás acciones", () => {
     expect(puede("director", "publicar", { enPrueba: true })).toBe(true);
     expect(puede("clipper", "editar", { enPrueba: true })).toBe(true);
+  });
+
+  it("ver_formacion es justo quien tiene «Formación» en su menú (maqueta v2)", () => {
+    for (const r of ROLES) expect(puede(r, "ver_formacion")).toBe(enlacesDe(menuDe(r)).some((e) => e.href === "/formacion"));
   });
 
   it("sin rol (sin cliente elegido) no puede nada", () => {

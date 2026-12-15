@@ -221,6 +221,110 @@ function FilaCompetencia({ v, bruto, alTranscribir }: { v: VideoComp; bruto: { i
   );
 }
 
+/** F4a · V2-FR-029: un bruto compartido por enlace (GET /api/central/brutos-enlace). */
+export interface BrutoCompartidoVisto { id: string; url: string; titulo: string | null; de: string; creado_en: string }
+
+/** F4a · lista de «Brutos del cliente»: título (o el enlace), quién lo compartió y «Descargar» a este equipo. */
+export function ListaBrutosCliente({ brutos, bajando, alDescargar }: { brutos: BrutoCompartidoVisto[]; bajando: Record<string, "va" | "ok" | string>; alDescargar: (b: BrutoCompartidoVisto) => void }) {
+  const { t } = useIdioma();
+  if (!brutos.length) return <div className="vacio"><Link2 className="mx-auto mb-2" /><p>{t("v2.f4a.brutos_vacio")}</p></div>;
+  return (
+    <ul className="flex flex-col">
+      {brutos.map((b) => {
+        const estado = bajando[b.id];
+        const seguro = /^https?:\/\//i.test(b.url) ? b.url : null;
+        return (
+          <li key={b.id} className={FILA}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span aria-hidden="true" className="grid size-[38px] flex-none place-items-center rounded-xl bg-[var(--primario-suave)] text-[var(--primario)] [.dark_&]:text-[#a9c1ff]"><Link2 /></span>
+              <div className="min-w-0 flex-1">
+                <p className="font-medium [overflow-wrap:anywhere]">{b.titulo ?? b.url}</p>
+                <p className="sub [overflow-wrap:anywhere]">
+                  {seguro ? <a href={seguro} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">{b.url}</a> : b.url}
+                  {b.de && <> · {t("v2.f4a.de", { quien: b.de })}</>}
+                </p>
+              </div>
+              <button type="button" className="btn btn-borde btn-peq" disabled={estado === "va" || estado === "ok"} onClick={() => alDescargar(b)}>
+                <Upload className="i14 rotate-180" aria-hidden="true" />{estado === "va" ? t("v2.f4a.descargando") : t("v2.f4a.descargar")}
+              </button>
+            </div>
+            {estado === "ok" && <p role="status" className="sub mt-1.5">{t("v2.f4a.bajado")}</p>}
+            {estado && estado !== "va" && estado !== "ok" && <p role="alert" className="aviso-caja mt-1.5">{estado}</p>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** F4a · sección «Brutos del cliente» (solo en modo central: en local la ruta da 404 y la sección no sale). Cualquiera
+ *  con acceso al cliente comparte un enlace; «Descargar» lo baja con POST /api/brutos { url } (motor descargar). */
+function BrutosCliente({ alBajar }: { alBajar: (trabajo: string, url: string) => void }) {
+  const { t } = useIdioma();
+  const textoError = useTextoError();
+  const [lista, setLista] = useState<BrutoCompartidoVisto[] | null | "fallo">(null);
+  const [visible, setVisible] = useState(false);
+  const [url, setUrl] = useState("");
+  const [titulo, setTitulo] = useState("");
+  const [compartiendo, setCompartiendo] = useState(false);
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [bajando, setBajando] = useState<Record<string, string>>({});
+
+  async function cargar() {
+    const r = await llamar<{ brutos: BrutoCompartidoVisto[] }>("/api/central/brutos-enlace");
+    if (r.error && (r.estado === 404 || r.estado === 409)) return setVisible(false);
+    setVisible(true);
+    setLista(r.error ? "fallo" : r.datos.brutos);
+  }
+  useEffect(() => {
+    void cargar();
+  }, []);
+
+  async function compartir(ev: React.FormEvent) {
+    ev.preventDefault();
+    setCompartiendo(true);
+    setAviso(null);
+    const r = await llamar("/api/central/brutos-enlace", { metodo: "POST", cuerpo: { url: url.trim(), ...(titulo.trim() ? { titulo: titulo.trim() } : {}) } });
+    setCompartiendo(false);
+    if (r.error) return setAviso({ ok: false, texto: textoError(r.error) });
+    setUrl("");
+    setTitulo("");
+    setAviso({ ok: true, texto: t("v2.f4a.compartido") });
+    await cargar();
+  }
+
+  async function descargar(b: BrutoCompartidoVisto) {
+    setBajando((x) => ({ ...x, [b.id]: "va" }));
+    const r = await llamar<{ trabajo_id: string }>("/api/brutos", { metodo: "POST", cuerpo: { url: b.url } });
+    if (r.error) return setBajando((x) => ({ ...x, [b.id]: textoError(r.error) }));
+    setBajando((x) => ({ ...x, [b.id]: "ok" }));
+    alBajar(r.datos.trabajo_id, b.url);
+  }
+
+  if (!visible) return null;
+  return (
+    <section className="vidrio tarjeta" aria-labelledby="brutos-cliente">
+      <h2 id="brutos-cliente" className="titulo-seccion">{t("v2.f4a.brutos")}</h2>
+      <p className="sub mt-1">{t("v2.f4a.brutos_sub")}</p>
+      <form onSubmit={compartir} className="mt-3 flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <label className="et !mt-0" htmlFor="bc-url">{t("v2.f4a.compartir_url")}</label>
+          <input id="bc-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="min-w-0 flex-1 basis-40">
+          <label className="et !mt-0" htmlFor="bc-titulo">{t("v2.f4a.compartir_titulo")}</label>
+          <input id="bc-titulo" value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={200} autoComplete="off" />
+        </div>
+        <button className="btn btn-primario" disabled={compartiendo || !/^https?:\/\/\S+$/i.test(url.trim())}><Link2 />{compartiendo ? t("v2.f4a.compartiendo") : t("v2.f4a.compartir")}</button>
+      </form>
+      {aviso && <p role={aviso.ok ? "status" : "alert"} className={`aviso-caja mt-3 ${aviso.ok ? "info" : ""}`}>{aviso.texto}</p>}
+      <div className="mt-3">
+        {lista === null ? <EsqueletoFilas filas={2} /> : lista === "fallo" ? <AvisoFallo tipo="red" reintentar={() => void cargar()} /> : <ListaBrutosCliente brutos={lista} bajando={bajando} alDescargar={(b) => void descargar(b)} />}
+      </div>
+    </section>
+  );
+}
+
 export function BVideos() {
   const { t, idioma } = useIdioma();
   const textoError = useTextoError();
@@ -364,6 +468,8 @@ export function BVideos() {
           </ul>
         </div>
       )}
+
+      <BrutosCliente alBajar={(id, url) => setSeguidos((s) => [{ id, etiqueta: "b.vid.descarga", url }, ...s])} />
 
       <div className="vidrio tarjeta">
         <h2 className="titulo-seccion">{t("b.vid.brutos")}</h2>

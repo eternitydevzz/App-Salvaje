@@ -122,8 +122,9 @@ def test_versiones_dibuja_el_titulo_cuando_recibe_el_texto(crear_trabajo, clip, 
     proc, res = ejecutar_motor("versiones", entrada, {"MCLIPS_HYPERFRAMES": str(falso), "FALSO_REGISTRO": str(registro)})
     assert proc.returncode == 0, (proc.stderr, res)
     assert not any("No llegó el título" in a for a in res["avisos"]), res["avisos"]
-    assert registro.read_text().count("render") == 1            # se dibuja una vez, no una por versión
-    assert (entrada.parent / "salida" / "titulo" / "titulo.png").is_file()
+    # V2-FR-061: del título salen 5 ganchos distintos, uno dibujado por versión (antes, un solo título para todas)
+    assert registro.read_text().count("render") == 5
+    assert all((entrada.parent / "salida" / "titulo" / f"gancho_{n}.png").is_file() for n in range(1, 6))
 
 
 def test_si_ya_llega_un_png_no_se_llama_a_hyperframes(crear_trabajo, clip, falso, tmp_path):

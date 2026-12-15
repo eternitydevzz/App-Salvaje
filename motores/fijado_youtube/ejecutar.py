@@ -134,7 +134,7 @@ def trabajo(ctx: motor.Contexto) -> None:
         shutil.rmtree(proyecto)
     (proyecto / "assets" / "fonts").mkdir(parents=True)
     try:
-        ctx.progreso(0.05, "frame")
+        ctx.progreso(0.05, "preparando el fotograma")
         preparar_frame(ctx, proyecto / "assets" / "frame.jpg")
         for f in ("Inter-400.woff2", "Inter-700.woff2"):
             shutil.copyfile(FUENTES / f, proyecto / "assets" / "fonts" / f)

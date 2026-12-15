@@ -12,6 +12,8 @@ import { SelectorIdioma, useIdioma } from "./Idioma";
 import { BotonTema } from "./Tema";
 import { GRUPOS_NAVEGACION, NAVEGACION, SUELTOS, enlaceActivo, tituloDocumento, type EnlaceNav } from "./navegacion";
 import { enlacesDe, menuDe, type ItemMenu } from "./navegacion-v2";
+import { OnboardingV2 } from "./OnboardingV2";
+import { SelectorCliente } from "./EqClientes";
 import { ROLES, type Rol } from "@/lib/central/tipos";
 
 /** Aviso de Mi marca a la cabecera para que vuelva a pedir el logo al subirlo o quitarlo (regla 23) y el nombre al guardarlo (FR-006). */
@@ -244,6 +246,16 @@ function EnlaceLateral({ e, activo, errores }: { e: EnlaceNav; activo: boolean; 
   );
 }
 
+/**
+ * Selector de cliente de la barra lateral (V2-FR-013). Solo en el navegador: sus datos llegan por fetch y usa el router de
+ * Next, que no existe al pintar fuera de la app (pruebas con renderToStaticMarkup).
+ */
+function SelectorLateral({ rol }: { rol: Rol }) {
+  const [enNavegador, setEnNavegador] = useState(false);
+  useEffect(() => setEnNavegador(true), []);
+  return enNavegador ? <SelectorCliente rol={rol} /> : null;
+}
+
 /** Fecha de la cabecera en la hora de Mazatlán: «miércoles, 10 de diciembre» / «Wednesday, December 10». */
 export function fechaCabecera(fecha: Date, idioma: IdiomaInterfaz): string {
   return new Intl.DateTimeFormat(idioma === "en" ? "en-US" : "es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: ZONA_APP }).format(fecha);
@@ -345,6 +357,8 @@ export function CabeceraVista({
           </div>
           {sesion && estado && (
             <>
+              {/* v2 (pintar() de la maqueta): el selector de cliente encima del menú, solo en modo central. */}
+              {estado.rol && <SelectorLateral rol={estado.rol} />}
               <nav ref={menu} className="nav" aria-label={t("a3.nav_principal")}>
                 {menuRol ? (
                   <MenuPorRol menu={menuRol} activo={activo} errores={estado.errores} />
@@ -371,6 +385,8 @@ export function CabeceraVista({
                 </Link>
                 <BotonSalir />
               </div>
+              {/* F9: en modo central, el onboarding de la v2 se abre solo hasta acabarlo o pulsar «Luego» (A12). */}
+              {menuRol && <OnboardingV2 automatico />}
             </>
           )}
         </aside>

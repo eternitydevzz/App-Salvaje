@@ -13,6 +13,7 @@ import { BotonReintentar, useFalloRed } from "./Conexion";
 import { avisarSesion, LogoMaestria, LogoPropio } from "./Cabecera";
 import { useCarga } from "./useCarga";
 import { AvisoFallo } from "./Estados";
+import { EnlacePideAcceso } from "./EqPedirAcceso";
 import type { ClaveTexto } from "@/i18n/textos";
 
 type Paso = "cuenta" | "recuperar" | "clave" | "conexiones" | "ubicacion" | "listo";
@@ -180,6 +181,8 @@ function FormCuenta({ alEntrar, alOlvidar }: { alEntrar: (creada: boolean, clave
           {t("onb.olvide")}
         </button>
       </p>
+      {/* v2 (F2): «¿Nuevo? Pide acceso», solo en modo central. */}
+      <EnlacePideAcceso />
     </form>
   );
 }

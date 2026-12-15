@@ -55,6 +55,7 @@ const CLAVES: Record<string, ClaveTexto> = {
   // P13 · regla 41: códigos que la API da sin `mensaje_en`.
   demasiadas_peticiones: "err6.demasiadas_peticiones",
   estilo_completo: "err6.estilo_completo",
+  estilo_del_central: "err6.estilo_del_central",
   no_disponible: "err6.no_disponible",
   sin_confirmacion: "err6.sin_confirmacion",
   sin_huella: "err6.sin_huella",

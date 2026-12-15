@@ -1,13 +1,17 @@
-// Trabajos de fondo del modo central (los arranca instrumentation.ts): vaciar la bandeja cada 60 s (B4) y atender los
-// encargos de la persona cada 30 s (B5). En modo local no hacen nada. Nunca lanzan: un fallo se reintenta en la siguiente.
+// Trabajos de fondo del modo central (los arranca instrumentation.ts): vaciar la bandeja cada 60 s (B4), atender los
+// encargos de la persona cada 30 s (B5) y bajar las cuentas del cliente activo cada 5 min (F3a). En modo local no hacen nada. Nunca lanzan: un fallo se reintenta en la siguiente.
 import type Database from "better-sqlite3";
 import { hayCentral } from "./config";
 import { tokenCentralDeAlguna } from "./sesion-central";
 import { vaciarBandeja } from "./bandeja";
 import { atenderEncargos } from "./encargos";
+import { pasadaCuentas } from "./cuentas-central";
+
+export { pasadaCuentas };
 
 export const CADA_BANDEJA_MS = 60_000;
 export const CADA_ENCARGOS_MS = 30_000;
+export const CADA_CUENTAS_MS = 5 * 60_000;
 
 /** Una pasada de la bandeja con el token de la sesión abierta; null si no toca (modo local o sin sesión). */
 export async function pasadaBandeja(db: Database.Database): Promise<{ enviadas: number; fallidas: number } | null> {
@@ -33,6 +37,7 @@ export function iniciarCentral(o: { db: () => Database.Database }): boolean {
   const seguro = (f: () => Promise<unknown>) => () => void f().catch((e) => console.error("[mclips] central:", e));
   temporizadores.push(setInterval(seguro(() => pasadaBandeja(o.db())), CADA_BANDEJA_MS));
   temporizadores.push(setInterval(seguro(() => pasadaEncargos(o.db())), CADA_ENCARGOS_MS));
+  temporizadores.push(setInterval(seguro(() => pasadaCuentas(o.db())), CADA_CUENTAS_MS));
   for (const t of temporizadores) t.unref?.();
   return true;
 }

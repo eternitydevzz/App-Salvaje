@@ -1,0 +1,187 @@
+// F5a (A6): kpis(cliente, desde, hasta) y metricas_por(...) cuadran con los datos y respetan la RLS por rol.
+// Datos propios (con service_role) sobre la semilla: 3 publicaciones (Mateo y Lucía en Hugo, Ana en Fernando).
+import { beforeAll, describe, expect, it } from 'vitest';
+import { clienteAnonimo, clienteServicio, entrarComo, HUGO } from './ayuda';
+
+const MATEO = '00000000-0000-4000-a000-000000000005';
+const LUCIA = '00000000-0000-4000-a000-000000000006';
+const PUB_MATEO = '01JPUBHUGOMATEO000000000';
+const PUB_LUCIA = '01JPUBHUGOLUCIA000000000';
+const PUB_ANA = '01JPUBCRISANA0000000000';
+
+const ahora = Date.now();
+const hace = (h: number) => new Date(ahora - h * 3_600_000).toISOString();
+const desde = hace(24);
+const hasta = new Date(ahora + 60_000).toISOString();
+
+type Kpis = {
+  subidos: number;
+  editados: number;
+  pegando: number;
+  vistas: number;
+  likes: number;
+  comentarios: number;
+  compartidos: number;
+  cuentas_activas: number;
+};
+
+async function kpisComo(email: string, cliente: string | null): Promise<Kpis> {
+  const c = await entrarComo(email);
+  const { data, error } = await c.rpc('kpis', { cliente, desde, hasta });
+  if (error) throw new Error(error.message);
+  const fila = (Array.isArray(data) ? data[0] : data) as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(fila).map(([k, v]) => [k, Number(v)])) as Kpis;
+}
+
+beforeAll(async () => {
+  const s = clienteServicio();
+  // Independiente de otras pruebas (metricas-hora deja lecturas en estas publicaciones): se empieza sin métricas.
+  const limpia = await s.from('metrica').delete().in('publicacion_id', [PUB_MATEO, PUB_LUCIA, PUB_ANA]);
+  if (limpia.error) throw new Error(limpia.error.message);
+  const metricas = [
+    // Mateo: 1.000 antes de la ventana y 12.000 dentro → gana 11.000 (pega con el umbral de 10.000).
+    { id: 'MET66MATEO1', publicacion_id: PUB_MATEO, leida_en: hace(30), vistas: 1000, likes: 10, comentarios: 1, compartidos: 0 },
+    { id: 'MET66MATEO2', publicacion_id: PUB_MATEO, leida_en: hace(1), vistas: 12000, likes: 410, comentarios: 31, compartidos: 12 },
+    // Lucía: solo una lectura dentro → gana 5.000 (no pega).
+    { id: 'MET66LUCIA1', publicacion_id: PUB_LUCIA, leida_en: hace(2), vistas: 5000, likes: 100, comentarios: 9, compartidos: 4 },
+    // Ana (otro cliente): 50.000 dentro.
+    { id: 'MET66ANA001', publicacion_id: PUB_ANA, leida_en: hace(1), vistas: 50000, likes: 900, comentarios: 70, compartidos: 30 },
+  ];
+  const r1 = await s.from('metrica').upsert(metricas);
+  if (r1.error) throw new Error(r1.error.message);
+  const ev = (id: string, persona: string, tipo: string, h: number, cliente = HUGO) => ({
+    id,
+    cliente_id: cliente,
+    persona_id: persona,
+    clip_id: `CLIP-${id}`,
+    tipo,
+    ocurrido_en: hace(h),
+  });
+  const r2 = await s.from('evento_clip').upsert([
+    ev('EV66M1', MATEO, 'subido', 3),
+    ev('EV66M2', MATEO, 'subido', 5),
+    ev('EV66M3', MATEO, 'editado', 3),
+    ev('EV66M4', MATEO, 'editado', 4),
+    ev('EV66M5', MATEO, 'editado', 6),
+    ev('EV66L1', LUCIA, 'subido', 2),
+    ev('EV66VIEJO', LUCIA, 'subido', 48), // fuera de la ventana
+  ]);
+  if (r2.error) throw new Error(r2.error.message);
+});
+
+describe('kpis', () => {
+  it('superadmin en Hugo: cuadra con los datos y usa umbral_pegando (10.000)', async () => {
+    expect(await kpisComo('fernando@prueba.local', HUGO)).toEqual({
+      subidos: 3,
+      editados: 3,
+      pegando: 1,
+      vistas: 16000,
+      likes: 500,
+      comentarios: 39,
+      compartidos: 16,
+      cuentas_activas: 3,
+    });
+  });
+
+  it('superadmin con «Todos los clientes» (null) suma también Fernando', async () => {
+    const k = await kpisComo('fernando@prueba.local', null);
+    expect(k.vistas).toBe(66000);
+    expect(k.pegando).toBe(2);
+    expect(k.cuentas_activas).toBe(4);
+  });
+
+  it('el usuario (Hugo) ve lo mismo que el superadmin en su cliente', async () => {
+    expect(await kpisComo('hugo@prueba.local', HUGO)).toEqual(await kpisComo('fernando@prueba.local', HUGO));
+  });
+
+  it('el clipper ve solo lo suyo (RLS)', async () => {
+    const k = await kpisComo('mateo@prueba.local', HUGO);
+    expect(k).toMatchObject({ subidos: 2, editados: 3, vistas: 11000, pegando: 1, cuentas_activas: 2 });
+  });
+
+  it('sin acceso al cliente, todo a cero', async () => {
+    const k = await kpisComo('ana@prueba.local', HUGO);
+    expect(k).toEqual({ subidos: 0, editados: 0, pegando: 0, vistas: 0, likes: 0, comentarios: 0, compartidos: 0, cuentas_activas: 0 });
+  });
+
+  it('anon no puede llamarla', async () => {
+    const { error } = await clienteAnonimo().rpc('kpis', { cliente: HUGO, desde, hasta });
+    expect(error).not.toBeNull();
+  });
+
+  it('«pegando» sigue a ajuste_global.umbral_pegando', async () => {
+    const yo = await entrarComo('fernando@prueba.local');
+    const u = await yo.from('ajuste_global').update({ umbral_pegando: 4000 }).eq('id', 'global');
+    expect(u.error).toBeNull();
+    try {
+      expect((await kpisComo('fernando@prueba.local', HUGO)).pegando).toBe(2);
+    } finally {
+      await yo.from('ajuste_global').update({ umbral_pegando: 10000 }).eq('id', 'global');
+    }
+  });
+});
+
+type Desglose = { clave: string; nombre: string; publicados: number; vistas: number; likes: number; comentarios: number; compartidos: number };
+
+async function porComo(email: string, cliente: string | null, por: string): Promise<Desglose[]> {
+  const c = await entrarComo(email);
+  const { data, error } = await c.rpc('metricas_por', { cliente, desde, hasta, por });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Record<string, unknown>[]).map((f) => ({
+    clave: String(f.clave),
+    nombre: String(f.nombre),
+    publicados: Number(f.publicados),
+    vistas: Number(f.vistas),
+    likes: Number(f.likes),
+    comentarios: Number(f.comentarios),
+    compartidos: Number(f.compartidos),
+  }));
+}
+
+describe('metricas_por', () => {
+  it('por red, de más a menos vistas', async () => {
+    const l = await porComo('hugo@prueba.local', HUGO, 'red');
+    expect(l.map((x) => [x.clave, x.publicados, x.vistas])).toEqual([
+      ['instagram', 1, 11000],
+      ['tiktok', 1, 5000],
+    ]);
+  });
+
+  it('por clipper: el usuario ve los nombres de los clippers de su cliente', async () => {
+    const l = await porComo('hugo@prueba.local', HUGO, 'clipper');
+    expect(l.map((x) => [x.clave, x.nombre, x.vistas])).toEqual([
+      [MATEO, 'Mateo', 11000],
+      [LUCIA, 'Lucía', 5000],
+    ]);
+  });
+
+  it('por cuenta: el nombre es la cuenta', async () => {
+    const l = await porComo('fernando@prueba.local', HUGO, 'cuenta');
+    expect(l.map((x) => x.nombre)).toEqual(['hugo.clips.mateo', 'hugo.clips.lucia']);
+  });
+
+  it('por publicación (los que pegan salen arriba)', async () => {
+    const l = await porComo('fernando@prueba.local', null, 'publicacion');
+    expect(l.map((x) => x.clave)).toEqual([PUB_ANA, PUB_MATEO, PUB_LUCIA]);
+  });
+
+  it('el clipper solo se ve a sí mismo; sin acceso, nada', async () => {
+    expect((await porComo('mateo@prueba.local', HUGO, 'clipper')).map((x) => x.clave)).toEqual([MATEO]);
+    expect(await porComo('ana@prueba.local', HUGO, 'red')).toEqual([]);
+  });
+
+  it('un «por» desconocido es un error', async () => {
+    const c = await entrarComo('fernando@prueba.local');
+    const { error } = await c.rpc('metricas_por', { cliente: HUGO, desde, hasta, por: 'otra' });
+    expect(error?.code).toBe('22023');
+  });
+});
+
+describe('cron', () => {
+  it('lanzar_metricas_hora solo la llama service_role', async () => {
+    const c = await entrarComo('fernando@prueba.local');
+    const { error } = await c.rpc('lanzar_metricas_hora');
+    expect(error).not.toBeNull();
+  });
+});
+

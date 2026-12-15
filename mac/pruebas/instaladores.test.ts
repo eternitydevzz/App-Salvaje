@@ -215,8 +215,8 @@ describe('mac/instalar.sh · HyperFrames (F10)', () => {
     writeFileSync(path.join(falsos, 'npx'), '#!/bin/sh\nexit 0\n');
     chmodSync(path.join(falsos, 'npx'), 0o755);
     const r = correr(INSTALAR, ['--comprobar']);
-    expect(r.stdout).toMatch(/✗ falta el Chromium de HyperFrames.*aunque tengas Google Chrome.*Instalar Maestria Clips\.command/);
-    expect(r.stdout).toMatch(/✗ falta HyperFrames 0\.10\.10.*Instalar Maestria Clips\.command/);
+    expect(r.stdout).toMatch(/✗ falta el Chromium de HyperFrames.*aunque tengas Google Chrome.*Instalar SALVAJE\.command/);
+    expect(r.stdout).toMatch(/✗ falta HyperFrames 0\.10\.10.*Instalar SALVAJE\.command/);
     expect(r.stdout).not.toContain('se baja solo');
   });
 });

@@ -31,7 +31,7 @@ export interface OpcionesRequisitos {
 }
 
 export const TIEMPO_MAXIMO_MS = 10_000;
-const INSTALADOR = "Instalar Maestria Clips.command";
+const INSTALADOR = "Instalar SALVAJE.command";
 const MODELO_WHISPER = "ggml-small.bin";
 /** La versión que lanzan los motores (motores/comun/titulo.py y el kit de reelkit), siempre sin red. */
 export const VERSION_HYPERFRAMES = "0.10.10";

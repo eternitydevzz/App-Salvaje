@@ -38,7 +38,7 @@ mac/instalar.sh            # pregunta antes de instalar o descargar cada cosa
 mac/instalar.sh --comprobar  # solo mira qué falta
 ```
 
-Después abre la app con doble clic en `mac/Abrir Maestria Clips.command`.
+Después abre la app con doble clic en `mac/Abrir SALVAJE.command`.
 La guía completa, paso a paso, está en [docs/INSTALAR.md](docs/INSTALAR.md).
 
 Los datos de la app van a `datos/` (o a la carpeta de `MCLIPS_DATOS`) y nunca se suben a git.

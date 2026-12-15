@@ -7,7 +7,7 @@ cd "${0:A:h}" || exit 1
 estado=$?
 if (( estado != 0 )); then
   echo
-  echo "No se pudo abrir Maestria Clips (mira los mensajes de arriba). Si es la primera vez, abre antes «Instalar Maestria Clips.command»."
+  echo "No se pudo abrir Maestria Clips (mira los mensajes de arriba). Si es la primera vez, abre antes «Instalar SALVAJE.command»."
   printf "Pulsa Intro para cerrar esta ventana. "; read -r _ || true; echo
 fi
 exit $estado

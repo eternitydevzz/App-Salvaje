@@ -9,11 +9,11 @@ cd "${0:A:h}" || exit 1
 estado=$?
 echo
 if (( estado == 0 )); then
-  echo "Para abrir la app: doble clic en «Abrir Maestria Clips.command» (en esta misma carpeta)."
+  echo "Para abrir la app: doble clic en «Abrir SALVAJE.command» (en esta misma carpeta)."
 elif (( estado == 3 )); then
   open -a Terminal "$HOME" 2>/dev/null
   echo "Falta Homebrew. Te he abierto otra ventana de Terminal: pega allí la línea con Cmd+V, pulsa Intro y escribe la contraseña de tu Mac cuando la pida."
-  echo "Cuando termine, vuelve a abrir «Instalar Maestria Clips.command»."
+  echo "Cuando termine, vuelve a abrir «Instalar SALVAJE.command»."
 else
   echo "La instalación no ha terminado del todo (mira los mensajes de arriba). Puedes volver a abrir este archivo cuando quieras."
 fi

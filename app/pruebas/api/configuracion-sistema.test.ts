@@ -21,7 +21,7 @@ describe("configuracion-ui · A7 Sistema", () => {
     expect(estadoClaveCli({ anulada_en: null })).toBe("activa");
     expect(estadoClaveCli({ anulada_en: "2026-12-09T10:00:00Z" })).toBe("anulada");
   });
-  it("«Actualizar» con 501 es una instrucción (doble clic en «Actualizar Maestria Clips.command»), no un éxito", () => {
+  it("«Actualizar» con 501 es una instrucción (doble clic en «Actualizar SALVAJE.command»), no un éxito", () => {
     expect(resultadoActualizar(501, "no_disponible")).toBe("instruccion");
     expect(resultadoActualizar(401, "sin_sesion")).toBe("fallo");
     expect(resultadoActualizar(0, "error_red")).toBe("fallo");
@@ -40,11 +40,11 @@ describe("A7 contra la API real", () => {
     const r = await actualizar.POST(peticion("POST", "/api/sistema/actualizar", { cookie }));
     const c = await r.json();
     expect(resultadoActualizar(r.status, c.error?.codigo)).toBe("instruccion");
-    // spec.md:155: en la v1 se actualiza con doble clic en «Actualizar Maestria Clips.command» (y un .bundle si lo han enviado).
+    // spec.md:155: en la v1 se actualiza con doble clic en «Actualizar SALVAJE.command» (y un .bundle si lo han enviado).
     expect(c.error.mensaje).toBe(
-      "Actualizar desde la app todavía no está disponible. Cierra la app y, en la carpeta mac de Maestria Clips, haz doble clic en «Actualizar Maestria Clips.command» (si te han enviado un archivo .bundle, déjalo antes en esa carpeta): conserva tus datos y tus claves.",
+      "Actualizar desde la app todavía no está disponible. Cierra la app y, en la carpeta mac de Maestria Clips, haz doble clic en «Actualizar SALVAJE.command» (si te han enviado un archivo .bundle, déjalo antes en esa carpeta): conserva tus datos y tus claves.",
     );
-    expect(c.error.mensaje_en).toMatch(/Actualizar Maestria Clips\.command/);
+    expect(c.error.mensaje_en).toMatch(/Actualizar SALVAJE\.command/);
     expect(c.error.mensaje_en).toMatch(/\.bundle/);
     expect(`${c.error.mensaje} ${c.error.mensaje_en}`).not.toMatch(/actualizar\.sh/);
   });

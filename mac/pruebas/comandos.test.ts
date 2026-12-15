@@ -1,4 +1,4 @@
-// mac/«Instalar Maestria Clips.command» y mac/«Abrir Maestria Clips.command»: se abren con doble clic en el Finder
+// mac/«Instalar SALVAJE.command» y mac/«Abrir SALVAJE.command»: se abren con doble clic en el Finder
 // (Terminal los ejecuta). Solo se prueban con --simular, que pasan tal cual a instalar.sh y lanzar.sh.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 const MAC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const INSTALAR = path.join(MAC, 'Instalar Maestria Clips.command');
-const ABRIR = path.join(MAC, 'Abrir Maestria Clips.command');
-const ACTUALIZAR = path.join(MAC, 'Actualizar Maestria Clips.command');
+const INSTALAR = path.join(MAC, 'Instalar SALVAJE.command');
+const ABRIR = path.join(MAC, 'Abrir SALVAJE.command');
+const ACTUALIZAR = path.join(MAC, 'Actualizar SALVAJE.command');
 
 let raiz: string;
 let falsos: string;
@@ -83,7 +83,7 @@ describe('archivos .command', () => {
     expect(llamado).toContain('pbcopy </bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)">');
     expect(llamado).toMatch(/^open -a Terminal /m);
     expect(r.stdout).toMatch(/Cmd\+V/);
-    expect(r.stdout).toMatch(/vuelve a abrir «Instalar Maestria Clips\.command»/);
+    expect(r.stdout).toMatch(/vuelve a abrir «Instalar SALVAJE\.command»/);
     expect(llamado).not.toMatch(/^curl/m);
   });
 

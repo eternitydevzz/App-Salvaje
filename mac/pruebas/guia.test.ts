@@ -15,7 +15,7 @@ describe('docs/INSTALAR.md', () => {
 
   it('explica cómo instalar y abrir con doble clic (los .command que existen de verdad)', () => {
     const g = leer();
-    for (const c of ['Instalar Maestria Clips.command', 'Abrir Maestria Clips.command', 'Actualizar Maestria Clips.command']) {
+    for (const c of ['Instalar SALVAJE.command', 'Abrir SALVAJE.command', 'Actualizar SALVAJE.command']) {
       expect(g).toContain(c);
       expect(existsSync(path.join(RAIZ, 'mac', c)), c).toBe(true);
     }
@@ -51,7 +51,7 @@ describe('docs/INSTALAR.md', () => {
     expect(s).toMatch(/portapapeles/);
     expect(s).toMatch(/Cmd \+ V/);
     expect(s).toMatch(/contraseña/);
-    expect(s).toContain('Instalar Maestria Clips.command');
+    expect(s).toContain('Instalar SALVAJE.command');
     // B (11-dic): lo normal es instalarlo en la misma ventana con Intro; el portapapeles queda para el «no».
     expect(s).toMatch(/misma ventana/);
     expect(s).toMatch(/Pulsa Intro/);

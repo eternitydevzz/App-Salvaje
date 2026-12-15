@@ -1,6 +1,6 @@
 "use client";
 // Pantalla Sistema (A7): versión y estado (GET /api/sistema), espacio en disco con su aviso (GET /api/sistema/disco, FR-039),
-// «Actualizar» (hoy 501: se enseña la instrucción del doble clic en «Actualizar Maestria Clips.command», sin fingir que funciona, FR-005) y las claves de
+// «Actualizar» (hoy 501: se enseña la instrucción del doble clic en «Actualizar SALVAJE.command», sin fingir que funciona, FR-005) y las claves de
 // mclips y del MCP (GET/POST/DELETE /api/claves-cli, FR-035). La clave completa solo vive en el estado de React mientras se
 // enseña una vez: nunca se guarda en el navegador ni se escribe en la consola.
 import { useState } from "react";
@@ -75,7 +75,7 @@ function Estado() {
         {resultado === "instruccion" && (
           <div role="status" className="aviso-caja info flex flex-col gap-2">
             <span>{t("g.sis_actualizar_instruccion")}</span>
-            <code className="codigo w-full">mac/Actualizar Maestria Clips.command</code>
+            <code className="codigo w-full">mac/Actualizar SALVAJE.command</code>
           </div>
         )}
         {resultado === "hecho" && <p role="status" className="aviso-caja info">{t("g.sis_actualizar_hecho")}</p>}

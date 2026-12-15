@@ -16,7 +16,7 @@ Necesitas:
 ## 1. Instalar
 
 1. Abre la carpeta de Maestria Clips y entra en la carpeta `mac`.
-2. Haz doble clic en **`Instalar Maestria Clips.command`**. Se abre una ventana de Terminal.
+2. Haz doble clic en **`Instalar SALVAJE.command`**. Se abre una ventana de Terminal.
 3. El instalador mira qué tienes y qué falta. **Antes de instalar o descargar cada cosa te pregunta**: escribe `s` y pulsa Intro para aceptar, o `n` para saltarla.
 4. Al terminar, la ventana te dice si todo ha ido bien. Pulsa Intro para cerrarla.
 
@@ -26,7 +26,7 @@ Necesitas:
 2. Arranca el instalador oficial de Homebrew (<https://brew.sh>) en esa misma ventana. Cuando te pida la **contraseña de tu Mac**, escríbela y pulsa Intro. Mientras la escribes no se ve nada: es normal. Si te pregunta algo más, pulsa Intro para aceptar.
 3. Tarda unos minutos. Al acabar, el instalador de Maestria Clips sigue solo con lo demás. No hace falta hacer nada de lo que Homebrew escribe al final, en «Next steps».
 
-Si contestas que no (o algo falla), el instalador deja la línea oficial de Homebrew copiada en el portapapeles y te abre otra ventana de Terminal: pégala con **Cmd + V**, pulsa **Intro**, escribe la contraseña y, cuando termine, vuelve a abrir **`Instalar Maestria Clips.command`**. Es esta línea:
+Si contestas que no (o algo falla), el instalador deja la línea oficial de Homebrew copiada en el portapapeles y te abre otra ventana de Terminal: pégala con **Cmd + V**, pulsa **Intro**, escribe la contraseña y, cuando termine, vuelve a abrir **`Instalar SALVAJE.command`**. Es esta línea:
 
 ```
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
@@ -94,13 +94,13 @@ Solo hace falta una vez. Si un día cierras la sesión de Claude, la app te lo d
 
 ## 3. Abrir la app
 
-1. En la carpeta `mac`, haz doble clic en **`Abrir Maestria Clips.command`**.
+1. En la carpeta `mac`, haz doble clic en **`Abrir SALVAJE.command`**.
 2. La primera vez tarda unos minutos en prepararse. Después se abre sola en tu navegador, en la dirección `http://127.0.0.1:4317`.
 3. La app sigue encendida mientras esa ventana de Terminal esté abierta. **Para apagarla, cierra la ventana** (o pulsa Control + C dentro de ella).
 
 La app solo se puede abrir desde tu propio Mac: nadie de fuera puede entrar.
 
-Consejo: arrastra `Abrir Maestria Clips.command` al Dock (a la derecha de la línea) para abrirla con un clic.
+Consejo: arrastra `Abrir SALVAJE.command` al Dock (a la derecha de la línea) para abrirla con un clic.
 
 ## 4. Conectar Claude Code (MCP)
 
@@ -161,7 +161,7 @@ node cli/mclips.ts ayuda
 
 1. Cierra la app (cierra su ventana de Terminal).
 2. Deja el archivo de actualización que te hemos mandado (`maestria-AAAA-MM-DD.bundle`) dentro de la carpeta `mac` de Maestria Clips. No hace falta borrar los anteriores: se usa siempre el más nuevo.
-3. En la carpeta `mac`, haz doble clic en **`Actualizar Maestria Clips.command`**. Se abre una ventana de Terminal.
+3. En la carpeta `mac`, haz doble clic en **`Actualizar SALVAJE.command`**. Se abre una ventana de Terminal.
 4. Al terminar, la ventana te dice si todo ha ido bien. Pulsa Intro para cerrarla y vuelve a abrir la app.
 
 Si dice que el archivo «no es una actualización válida», pídelo otra vez: puede haber llegado incompleto. No se habrá cambiado nada.
@@ -184,7 +184,7 @@ Copia los datos, comprueba que están bien y, desde entonces, la app, el instala
 
 ## Si algo falla
 
-- **La ventana dice que falta algo:** vuelve a abrir `Instalar Maestria Clips.command` y acepta lo que falte.
+- **La ventana dice que falta algo:** vuelve a abrir `Instalar SALVAJE.command` y acepta lo que falte.
 - **Dice que falta Homebrew:** mira «Si te falta Homebrew» en el paso 1.
 - **Recién instalado Claude Code, la ventana dice que no encuentra `claude`:** cierra la ventana de Terminal, abre otra y vuelve a abrir el instalador.
 - **La app dice que Claude no está conectado o no está instalado:** haz el paso 2 (Conectar Claude) y vuelve a probar.

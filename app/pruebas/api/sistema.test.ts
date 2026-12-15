@@ -58,9 +58,9 @@ describe("sistema", () => {
   it("actualizar dice con claridad que todavía no está disponible; validar un estilo sin carpeta pide lo que falta", async () => {
     const a = await actualizar.POST(peticion("POST", "/api/sistema/actualizar", { cookie }));
     expect(a.status).toBe(501);
-    // Historia 8: se actualiza con doble clic en «Actualizar Maestria Clips.command», no con mac/actualizar.sh.
+    // Historia 8: se actualiza con doble clic en «Actualizar SALVAJE.command», no con mac/actualizar.sh.
     const mensaje = (await a.json()).error.mensaje;
-    expect(mensaje).toMatch(/Actualizar Maestria Clips\.command/);
+    expect(mensaje).toMatch(/Actualizar SALVAJE\.command/);
     expect(mensaje).not.toMatch(/actualizar\.sh/);
     // Regla 48: la lista solo trae el estilo de serie.
     expect((await (await estilos.GET(peticion("GET", "/api/estilos", { cookie }))).json()).estilos.map((e: { nombre: string }) => e.nombre)).toEqual(["Maestria (de serie)"]);

@@ -7,7 +7,7 @@ cd "${0:A:h}" || exit 1
 estado=$?
 echo
 if (( estado == 0 )); then
-  echo "Para abrir la app: doble clic en «Abrir Maestria Clips.command» (en esta misma carpeta)."
+  echo "Para abrir la app: doble clic en «Abrir SALVAJE.command» (en esta misma carpeta)."
 else
   echo "No se ha actualizado (mira los mensajes de arriba). Tus datos no se han tocado."
 fi

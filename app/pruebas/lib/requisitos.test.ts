@@ -69,7 +69,7 @@ describe("regla 35 · comprobarRequisitos", () => {
   it.each([
     ["ffmpeg", "ffmpeg", "brew install ffmpeg"],
     ["ffprobe", "ffprobe", "brew install ffmpeg"],
-    ["python3", "python", "Instalar Maestria Clips.command"],
+    ["python3", "python", "Instalar SALVAJE.command"],
     ["whisper-cli", "whisper", "brew install whisper-cpp"],
     ["yt-dlp", "yt_dlp", "brew install yt-dlp"],
     ["claude", "claude", "claude auth login"],
@@ -90,7 +90,7 @@ describe("regla 35 · comprobarRequisitos", () => {
       expect(r.ok).toBe(false);
       expect(r.detalle).toContain("0.10.10");
       expect(r.detalle_en).toMatch(/missing|not/i);
-      expect(r.como_arreglar).toContain("Instalar Maestria Clips.command");
+      expect(r.como_arreglar).toContain("Instalar SALVAJE.command");
       expect(r.como_arreglar).toContain("npx --yes hyperframes@0.10.10 --version");
       expect(lista.filter((x) => !x.ok).map((x) => x.id)).toEqual(["hyperframes"]);
     }
@@ -117,7 +117,7 @@ describe("regla 35 · comprobarRequisitos", () => {
     const r = de(lista, "whisper");
     expect(r.ok).toBe(false);
     expect(r.detalle).toContain("ggml-small.bin");
-    expect(r.como_arreglar).toContain("Instalar Maestria Clips.command");
+    expect(r.como_arreglar).toContain("Instalar SALVAJE.command");
   });
 
   it("FR-043: sin Chrome ni el Chromium de HyperFrames → navegador no ok, en inglés también, con cómo arreglarlo", async () => {
@@ -158,7 +158,7 @@ describe("regla 35 · comprobarRequisitos", () => {
     expect(r.ok).toBe(false);
     expect(r.detalle).toContain("cv2");
     expect(r.detalle).not.toContain("numpy");
-    expect(r.como_arreglar).toContain("Instalar Maestria Clips.command");
+    expect(r.como_arreglar).toContain("Instalar SALVAJE.command");
     expect(llamadas.filter((l) => l.programa === "/app/.venv/bin/python").length).toBe(2);
     expect(llamadas.find((l) => l.args[0] === "-c")!.args[1]).toMatch(/jsonschema.*numpy.*cv2/s);
   });

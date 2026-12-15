@@ -85,7 +85,7 @@ export function estadoClaveCli(c: { anulada_en: string | null }): "activa" | "an
   return c.anulada_en ? "anulada" : "activa";
 }
 
-/** Qué enseñar tras pulsar «Actualizar»: hoy la API da 501 y la pantalla lo convierte en la instrucción de hacer doble clic en «Actualizar Maestria Clips.command» (spec.md, historia 8). */
+/** Qué enseñar tras pulsar «Actualizar»: hoy la API da 501 y la pantalla lo convierte en la instrucción de hacer doble clic en «Actualizar SALVAJE.command» (spec.md, historia 8). */
 export function resultadoActualizar(estado: number, codigo?: string): "hecho" | "instruccion" | "fallo" {
   if (estado >= 200 && estado < 300) return "hecho";
   if (estado === 501 && codigo === "no_disponible") return "instruccion";

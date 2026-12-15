@@ -1,0 +1,13 @@
+{
+  "_origen": "Construida a partir de la documentación de Zernio (docs_search, 8 dic 2026). NO es una respuesta real. La documentación dice que publishNow devuelve 207 si al menos una plataforma falla (y 207 es 2xx).",
+  "status": 207,
+  "cuerpo": {
+    "post": {
+      "_id": "65f1c0a9e2b5af0012ab34ce",
+      "status": "failed",
+      "platforms": [
+        { "platform": "instagram", "accountId": "66b2e19d8c3f5a7e9d0b1c2d", "status": "failed", "errorMessage": "Media processing failed" }
+      ]
+    }
+  }
+}

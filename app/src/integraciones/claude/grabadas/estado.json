@@ -1,0 +1,6 @@
+{
+  "_origen": "Forma deducida de referencias/carrusel-creator-pro/app/src/app/api/claude/route.ts, que solo lee «loggedIn» del JSON de `claude auth status` (JSON por defecto según `claude auth status --help`, Claude Code 2.1.337). Los demás campos de esa salida NO los he verificado y no se usan.",
+  "version": { "codigo": 0, "salida": "2.1.337 (Claude Code)" },
+  "conectado": { "codigo": 0, "salida": "{\"loggedIn\": true}" },
+  "desconectado": { "codigo": 1, "salida": "{\"loggedIn\": false}" }
+}

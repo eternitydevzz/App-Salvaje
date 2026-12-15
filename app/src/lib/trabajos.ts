@@ -1,0 +1,219 @@
+// Trabajos: la cola de la app con los motores ya registrados, y lectura de trabajos para la API.
+import { planificarGraficos } from "./graficos";
+import { prepararObjetoGancho } from "./gancho-3d";
+import { planificarBroll } from "./broll";
+import type Database from "better-sqlite3";
+import type { Trabajo } from "@/contratos/tipos";
+import { obtenerCola, pasoDe, type Cola } from "./cola";
+import fs from "node:fs";
+import path from "node:path";
+import { carpetaDatos } from "./base";
+import { carpetaTrabajo, ejecutarMotor } from "./motores";
+import { gancho, alFallar, recortarTramo, type Dominio, type PasoRecortar } from "./pipeline";
+import { ErrorApiLocal } from "./api";
+import { espacioLibre } from "./sistema";
+import { buscarPaginas } from "./paginas";
+import { analizarReel, type EntradaEnlace } from "./estilo-enlace";
+import { ejecutarTrabajoCarrusel, type EntradaCarrusel } from "./carruseles";
+import { etiquetarGanchos, type EntradaGanchos } from "./ganchos";
+
+/** Regla 38: por debajo de esto libre en la carpeta de datos, no se encola un trabajo pesado. */
+export const MINIMO_LIBRE_PESADO_BYTES = 2 * 1024 ** 3;
+export const MENSAJE_SIN_ESPACIO = "No queda espacio en el disco: libera espacio o limpia lo publicado en Sistema.";
+
+/** Motores de vídeo y Whisper: una sola tarea pesada a la vez (FR-041). */
+const MOTORES: { tipo: string; pesado: boolean }[] = [
+  { tipo: "transcribir", pesado: true },
+  { tipo: "recortar", pesado: true },
+  { tipo: "reelkit", pesado: true },
+  { tipo: "versiones", pesado: true },
+  { tipo: "descargar", pesado: false }, // solo espera a la red: no bloquea a los pesados
+  { tipo: "limpiar", pesado: false },
+  { tipo: "huella", pesado: false },
+];
+
+export interface EntradaMotor {
+  entradas: Record<string, string>;
+  opciones?: Record<string, unknown>;
+  /** Ids de lo que se está trabajando (bruto_id, clip_id…): lo usa lo que se guarda al terminar. */
+  dominio?: Dominio;
+  /** Solo reelkit (F10, ampliar un clip): antes del render se corta este tramo del bruto y su vídeo es `entradas.video`. */
+  recortar?: PasoRecortar;
+}
+
+/** Si el spec está dentro de datos/estilos/, lo copia a <trabajo>/plan/spec.json y devuelve { spec } con la copia. */
+function copiaSiEsDeEstilo(spec: string | undefined, trabajo_id: string): { spec?: string } {
+  if (!spec) return {};
+  const estilos = path.resolve(carpetaDatos(), "estilos") + path.sep;
+  if (!path.resolve(spec).startsWith(estilos) || !fs.existsSync(spec)) return {};
+  const dir = path.join(carpetaTrabajo(trabajo_id), "plan");
+  fs.mkdirSync(dir, { recursive: true });
+  const copia = path.join(dir, "spec.json");
+  fs.copyFileSync(spec, copia);
+  return { spec: copia };
+}
+
+/** Parte de un trabajo con dos motores (recortar → reelkit): lo que avisa el primero va de 0 a esto; el segundo, el resto. */
+const PARTE_RECORTAR = 0.3;
+
+const preparadas = new WeakSet<Cola>();
+
+/** La cola de la app, con un manejador por cada motor. La entrada del trabajo es { entradas, opciones }. */
+export function colaDeLaApp(db: Database.Database): Cola {
+  const cola = obtenerCola(db);
+  if (!preparadas.has(cola)) {
+    preparadas.add(cola);
+    // Regla 38: antes de encolar algo pesado se mira el espacio libre (507 sin_espacio, sin encolar nada).
+    const encolar = cola.encolar.bind(cola);
+    cola.encolar = (datos) => {
+      if (MOTORES.some((m) => m.pesado && m.tipo === datos.tipo) && espacioLibre() < MINIMO_LIBRE_PESADO_BYTES) {
+        throw new ErrorApiLocal("sin_espacio", MENSAJE_SIN_ESPACIO, 507);
+      }
+      return encolar(datos);
+    };
+    for (const { tipo, pesado } of MOTORES) {
+      cola.registrar(tipo, { pesado }, async (entrada, ctx) => {
+        const e = entrada as EntradaMotor;
+        // F10: con `recortar`, primero el tramo del bruto (mismo trabajo, un solo progreso) y luego reelkit sobre él.
+        // Si falla cualquiera de los dos, alFallar deja la edición fallida.
+        const previo = tipo === "reelkit" && e.recortar ? e.recortar : null;
+        let avisoGraficos: string | null = null;
+        let avisoBroll: string | null = null;
+        const r = await (async () => {
+          let entradas = previo ? { ...e.entradas, video: await recortarTramo(ctx, previo, (p, paso) => ctx.avisar(p * PARTE_RECORTAR, paso)) } : e.entradas;
+          // Diseño 2026-12-14 graficos-animados: con un estilo que trae `graficos`, Claude elige los del clip antes del render.
+          if (tipo === "reelkit") {
+            const persona = db.prepare("SELECT persona_id FROM trabajo WHERE id = ?").get(ctx.trabajo_id) as { persona_id: string } | undefined;
+            if (persona) {
+              const quien = { marca_id: ctx.marca_id, persona_id: persona.persona_id };
+              // Validar un estilo renderiza con el spec.json del propio estilo: gráficos y B-roll se planifican sobre una
+              // copia en la carpeta del trabajo; si no, quedaban escritos en el estilo y toda edición los repetía (14-dic).
+              entradas = { ...entradas, ...copiaSiEsDeEstilo(entradas.spec, ctx.trabajo_id) };
+              const gr = await planificarGraficos(db, quien, entradas.spec, entradas.transcripcion, ctx.trabajo_id);
+              avisoGraficos = gr.aviso;
+              entradas = { ...entradas, ...gr.entradas };
+              // Diseño 2026-12-14 broll: después, el B-roll (stock, tramos de otros brutos de la persona o capturas de páginas oficiales del clip).
+              const clip = e.dominio?.clip_id ? (db.prepare("SELECT bruto_id FROM clip WHERE id = ?").get(e.dominio.clip_id) as { bruto_id: string | null } | undefined) : undefined;
+              const b = await planificarBroll(db, quien, entradas.spec, entradas.transcripcion, clip?.bruto_id ?? null, (e.dominio?.clip_id as string | undefined) ?? null);
+              entradas = { ...entradas, ...b.entradas };
+              avisoBroll = b.aviso;
+              // Diseño 2026-12-14 gancho-3d: el objeto 3D de Blender que pide el gancho (o el ya hecho de la edición base).
+              const g3 = await prepararObjetoGancho(entradas.spec, { trabajo_id: ctx.trabajo_id, marca_id: ctx.marca_id });
+              entradas = { ...entradas, ...g3.entradas };
+              if (g3.aviso) avisoGraficos = avisoGraficos ? `${avisoGraficos} ${g3.aviso}` : g3.aviso;
+            }
+          }
+          return ejecutarMotor({
+            motor: tipo,
+            trabajo_id: ctx.trabajo_id,
+            marca_id: ctx.marca_id,
+            entradas,
+            opciones: e.opciones,
+            alProgreso: (ev) => ctx.avisar(previo ? PARTE_RECORTAR + ev.progreso * (1 - PARTE_RECORTAR) : ev.progreso, ev.paso),
+          });
+        })().catch((err) => {
+          alFallar(db, ctx, tipo, e.dominio ?? {});
+          throw err;
+        });
+        const alFinal = gancho(tipo);
+        if (alFinal) {
+          const persona = db.prepare("SELECT persona_id FROM trabajo WHERE id = ?").get(ctx.trabajo_id) as { persona_id: string };
+          await alFinal(db, ctx, e.dominio ?? {}, r, persona);
+        }
+        return { datos: r.datos, archivos: r.archivos, avisos: avisoGraficos || avisoBroll ? [...(r.avisos ?? []), ...([avisoGraficos, avisoBroll] as (string | null)[]).filter((x): x is string => !!x)] : r.avisos, tiempos_s: r.tiempos_s };
+      });
+    }
+    // FR-043 (regla 46): páginas oficiales de un clip. No es un motor de vídeo: espera a Claude y a la red, no es pesado.
+    cola.registrar("paginas", { pesado: false }, async (entrada, ctx) => {
+      const { clip_id } = entrada as { clip_id: string };
+      const persona = db.prepare("SELECT persona_id FROM trabajo WHERE id = ?").get(ctx.trabajo_id) as { persona_id: string };
+      const r = await buscarPaginas(db, { marca_id: ctx.marca_id, persona_id: persona.persona_id }, clip_id, ctx.avisar);
+      return { datos: { clip_id, paginas: r.paginas.length } };
+    });
+    // Estilo desde un enlace (diseño 2026-12-13): pesado porque transcribe con Whisper. Ver lib/estilo-enlace.ts.
+    cola.registrar("estilo_enlace", { pesado: true }, async (entrada, ctx) => {
+      const persona = db.prepare("SELECT persona_id FROM trabajo WHERE id = ?").get(ctx.trabajo_id) as { persona_id: string };
+      return analizarReel(db, { marca_id: ctx.marca_id, persona_id: persona.persona_id }, entrada as EntradaEnlace, ctx);
+    });
+    // Carruseles (regla 56): el motor `carrusel` espera a Codex, Claude o ScrapeCreators; no es pesado. Uno a la vez por
+    // carrusel lo asegura lib/carruseles.ts (409 carrusel_ocupado) y el kit, una generación de Codex a la vez.
+    cola.registrar("carrusel", { pesado: false }, async (entrada, ctx) => ejecutarTrabajoCarrusel(db, ctx, entrada as EntradaCarrusel));
+    // Etiquetas de gancho (diseño 2026-12-14-etiquetas-gancho): una llamada a Claude por vídeo; espera a Claude, no es pesado.
+    cola.registrar("ganchos", { pesado: false }, async (entrada, ctx) => {
+      const persona = db.prepare("SELECT persona_id FROM trabajo WHERE id = ?").get(ctx.trabajo_id) as { persona_id: string };
+      return etiquetarGanchos(db, { marca_id: ctx.marca_id, persona_id: persona.persona_id }, entrada as EntradaGanchos, ctx.avisar);
+    });
+  }
+  return cola;
+}
+
+export interface TrabajoPublico extends Trabajo {
+  /** Lo que devolvió el trabajo al terminar (o { error } si falló); null mientras no termina. */
+  resultado: unknown;
+  /** El paso en el que va (el mismo texto que el SSE) mientras está en curso; null en los demás estados. */
+  paso: string | null;
+  /** H38: los ids del objeto del trabajo (clip_id, bruto_id, estilo_id, validar_estilo_id…); nunca rutas ni opciones. */
+  dominio: Record<string, string> | null;
+}
+
+function dominioDe(tipo: string, entrada_json: unknown): Record<string, string> | null {
+  let e: Record<string, unknown>;
+  try {
+    e = JSON.parse(String(entrada_json)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const d = (e?.dominio && typeof e.dominio === "object" ? e.dominio : tipo === "paginas" ? { clip_id: e?.clip_id } : {}) as Record<string, unknown>;
+  const ids = Object.fromEntries(Object.entries(d).filter(([k, v]) => k.endsWith("_id") && typeof v === "string"));
+  return Object.keys(ids).length ? (ids as Record<string, string>) : null;
+}
+
+function publico(f: Record<string, unknown>): TrabajoPublico {
+  let resultado: unknown = null;
+  if (typeof f.resultado_json === "string") {
+    try {
+      resultado = JSON.parse(f.resultado_json);
+    } catch {
+      resultado = null;
+    }
+  }
+  return {
+    id: f.id as string,
+    marca_id: f.marca_id as string,
+    tipo: f.tipo as string,
+    pesado: f.pesado === 1,
+    estado: f.estado as Trabajo["estado"],
+    progreso: f.progreso as number,
+    resultado,
+    paso: f.estado === "en_curso" ? pasoDe(f.id as string) : null,
+    dominio: dominioDe(f.tipo as string, f.entrada_json),
+    creado_en: f.creado_en as string,
+    actualizado_en: f.actualizado_en as string,
+    eliminado_en: (f.eliminado_en as string) ?? null,
+  };
+}
+
+export function listarTrabajos(db: Database.Database, marca_id: string, limite = 100): TrabajoPublico[] {
+  return (
+    db.prepare("SELECT * FROM trabajo WHERE marca_id = ? AND eliminado_en IS NULL ORDER BY id DESC LIMIT ?").all(marca_id, limite) as Record<string, unknown>[]
+  ).map(publico);
+}
+
+export function leerTrabajo(db: Database.Database, marca_id: string, id: string): TrabajoPublico | null {
+  const f = db.prepare("SELECT * FROM trabajo WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL").get(id, marca_id) as Record<string, unknown> | undefined;
+  return f ? publico(f) : null;
+}
+
+/**
+ * H45: id de la edición (reelkit) del clip que está en cola o en curso; null si no hay. Filtra antes por estado
+ * (idx_trabajo_estado): solo mira los trabajos activos. Llamarla en la misma transacción que encola.
+ */
+export function edicionEnCurso(db: Database.Database, marca_id: string, clip_id: string): string | null {
+  const f = db
+    .prepare(
+      `SELECT id FROM trabajo WHERE estado IN ('en_cola','en_curso') AND eliminado_en IS NULL AND marca_id = ? AND tipo = 'reelkit'
+         AND json_extract(entrada_json, '$.dominio.clip_id') = ? ORDER BY id LIMIT 1`,
+    )
+    .get(marca_id, clip_id) as { id: string } | undefined;
+  return f?.id ?? null;
+}

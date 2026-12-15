@@ -1,0 +1,5 @@
+{
+  "_origen": "Inventada para probar el 401 (clave inválida). El cuerpo exacto de Pexels no está verificado.",
+  "status": 401,
+  "cuerpo": { "error": "Unauthorized" }
+}

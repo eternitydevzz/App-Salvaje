@@ -1,0 +1,5 @@
+{
+  "_origen": "Inventada para probar «sin créditos». NO he verificado qué status usa ScrapeCreators cuando se acaban los créditos (suponemos 402).",
+  "status": 402,
+  "cuerpo": { "success": false, "message": "Out of credits" }
+}

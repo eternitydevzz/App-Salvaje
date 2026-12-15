@@ -1,0 +1,19 @@
+{
+  "_origen": "Construida a partir de crear-post.json y de la documentación de Zernio (docs_search, 8 dic 2026: con scheduledFor el post queda «scheduled» hasta su hora). NO es una respuesta real. Solo se usa en modo simulado cuando el pedido lleva scheduledFor.",
+  "status": 201,
+  "cuerpo": {
+    "message": "Post scheduled successfully",
+    "post": {
+      "_id": "65f1c0a9e2b5af0012ab34ce",
+      "content": "Texto del Trial Reel de prueba",
+      "status": "scheduled",
+      "platforms": [
+        {
+          "platform": "instagram",
+          "accountId": "66b2e19d8c3f5a7e9d0b1c2d",
+          "status": "pending"
+        }
+      ]
+    }
+  }
+}

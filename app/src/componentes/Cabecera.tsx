@@ -1,0 +1,429 @@
+"use client";
+// Marco de la app (F1, como docs/maqueta-v1.html): con sesión, barra lateral de vidrio + cabecera azul marino; por debajo de
+// 900 px la barra va en un cajón que abre ☰. Sin sesión, solo una barra con el logo, el idioma y el tema.
+import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { LogOut, Menu, Settings, X } from "lucide-react";
+import { llamar } from "@/lib/llamar";
+import { ZONA_APP } from "@/lib/fechas";
+import type { ClaveTexto, IdiomaInterfaz } from "@/i18n/textos";
+import { SelectorIdioma, useIdioma } from "./Idioma";
+import { BotonTema } from "./Tema";
+import { GRUPOS_NAVEGACION, NAVEGACION, SUELTOS, enlaceActivo, tituloDocumento, type EnlaceNav } from "./navegacion";
+
+/** Aviso de Mi marca a la cabecera para que vuelva a pedir el logo al subirlo o quitarlo (regla 23) y el nombre al guardarlo (FR-006). */
+export const EVENTO_LOGO = "mclips:logo";
+const LOGO_MAESTRIA = "/maestria-m.png";
+/** Aviso del onboarding a la cabecera al entrar o recuperar el acceso: vuelve a leer la sesión y el nombre sin cambiar de pantalla. */
+export const EVENTO_SESION = "mclips:sesion";
+/** H21 (FR-038): aviso de Logs al marcar un error como arreglado, para que el contador de «Errores» baje sin cambiar de pantalla. */
+export const EVENTO_ERRORES = "mclips:errores";
+export function avisarSesion(): void {
+  window.dispatchEvent(new Event(EVENTO_SESION));
+}
+
+/**
+ * URL del logo propio, o null si la marca no tiene (o no se sabe): se pregunta antes a GET /api/marca/publica (regla 39, sin sesión)
+ * para no pedir /api/marca/logo a ciegas, que sin logo da 404 y deja dos errores en la consola en cada pantalla (A3).
+ */
+export async function urlLogoCabecera(): Promise<string | null> {
+  const r = await llamar<{ tiene_logo?: unknown }>("/api/marca/publica");
+  return !r.error && r.datos.tiene_logo === true ? `/api/marca/logo?v=${Date.now()}` : null;
+}
+
+/**
+ * Logo de la marca (reglas 23 y 39): pide /api/marca/logo (también sin sesión) y, si responde con error (sin logo), deja el de Maestria.
+ * Se precarga aparte para no pintar nunca una imagen rota; se vuelve a pedir al cambiar de pantalla o al avisar Mi marca.
+ */
+function LogoMarca({ ruta }: { ruta: string }) {
+  const [src, setSrc] = useState(LOGO_MAESTRIA);
+  const [aviso, setAviso] = useState(0);
+  useEffect(() => {
+    const f = () => setAviso((n) => n + 1);
+    window.addEventListener(EVENTO_LOGO, f);
+    return () => window.removeEventListener(EVENTO_LOGO, f);
+  }, []);
+  useEffect(() => {
+    let vivo = true;
+    void urlLogoCabecera().then((url) => {
+      if (!vivo) return;
+      if (!url) return setSrc(LOGO_MAESTRIA);
+      const img = new window.Image();
+      img.onload = () => vivo && setSrc(url);
+      img.onerror = () => vivo && setSrc(LOGO_MAESTRIA);
+      img.src = url;
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [ruta, aviso]);
+  // El de Maestria (F0): la M blanca sobre el cuadro azul de la maqueta (clase logo-maestria en globals.css).
+  if (src === LOGO_MAESTRIA) return <LogoMaestria className="h-10 w-10" />;
+  return <LogoPropio src={src} className="h-10 w-10" onError={() => setSrc(LOGO_MAESTRIA)} />;
+}
+
+/** Logo por defecto de Maestria (F0): la M blanca sobre el cuadro azul degradado de docs/maqueta-v1.html (clase logo-maestria). */
+export function LogoMaestria({ className = "", etiqueta }: { className?: string; etiqueta?: string }) {
+  return (
+    <span className={`logo-maestria ${className}`}>
+      <img src={LOGO_MAESTRIA} alt={etiqueta ?? ""} width={255} height={185} />
+    </span>
+  );
+}
+
+/** Placa detrás del logo propio: clara (la de siempre) u oscura (solo para logos claros, que en una placa blanca no se verían). */
+export type PlacaLogo = "clara" | "oscura";
+
+/** Canal sRGB (0-255) a lineal, como la luminancia relativa de WCAG. */
+const lineal = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+
+/**
+ * Qué placa lleva un logo, a partir de sus píxeles RGBA (diseño 2026-12-14-logo-propio-placa): cuentan solo los visibles (alfa ≥ 50 %);
+ * si casi no hay transparencia, el logo trae su fondo y basta la clara; si no, la oscura solo cuando la luminancia media pasa de 0,4.
+ */
+export function placaParaLogo(pixeles: Uint8ClampedArray): PlacaLogo {
+  const total = Math.floor(pixeles.length / 4);
+  let visibles = 0;
+  let suma = 0;
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    if (pixeles[o + 3] < 128) continue;
+    visibles++;
+    suma += 0.2126 * lineal(pixeles[o]) + 0.7152 * lineal(pixeles[o + 1]) + 0.0722 * lineal(pixeles[o + 2]);
+  }
+  if (visibles === 0 || visibles >= total * 0.9) return "clara";
+  return suma / visibles > 0.4 ? "oscura" : "clara";
+}
+
+/** Mide el logo ya cargado en un canvas de 24×24 (mismo origen: no queda contaminado); si algo falla, la placa clara. */
+function medirPlaca(img: HTMLImageElement): PlacaLogo {
+  try {
+    const lienzo = document.createElement("canvas");
+    lienzo.width = lienzo.height = 24;
+    const ctx = lienzo.getContext("2d", { willReadFrequently: true });
+    if (!ctx || !img.naturalWidth) return "clara";
+    ctx.drawImage(img, 0, 0, 24, 24);
+    return placaParaLogo(ctx.getImageData(0, 0, 24, 24).data);
+  } catch {
+    return "clara";
+  }
+}
+
+/**
+ * Logo propio de la marca (hallazgo 5 de la pasada visual): siempre sobre una placa (.logo-propio en globals.css) para que se vea en
+ * claro y en oscuro sea como sea el logo, sin deformarlo ni recolorearlo. Lo usan la barra lateral, Mi marca, la entrada y la bienvenida.
+ */
+export function LogoPropio({ src, className = "", alt = "", onError }: { src: string; className?: string; alt?: string; onError?: () => void }) {
+  const [medida, setMedida] = useState<{ src: string; placa: PlacaLogo } | null>(null);
+  const ref = useRef<HTMLImageElement>(null);
+  // Si la imagen ya venía cargada (caché) antes de enganchar onLoad, se mide igual.
+  useEffect(() => {
+    const img = ref.current;
+    if (img?.complete && img.naturalWidth) setMedida({ src, placa: medirPlaca(img) });
+  }, [src]);
+  const placa = medida?.src === src ? medida.placa : "clara";
+  return (
+    <span className={`logo-propio ${className}`.trim()} data-placa={placa}>
+      {/* lazy, como hacía next/image: sin él React 19 añade un <link rel="preload"> al pintarlo en el servidor. */}
+      <img ref={ref} src={src} alt={alt} loading="lazy" onLoad={(e) => setMedida({ src, placa: medirPlaca(e.currentTarget) })} onError={onError} />
+    </span>
+  );
+}
+
+/** Lo que el marco necesita saber: si hay sesión (barra lateral y «Salir»), el nombre de la marca (FR-006), el email y los errores. */
+export interface EstadoCabecera {
+  sesion: boolean;
+  /** `marca.nombre` de GET /api/marca (o de GET /api/marca/publica sin sesión, regla 39); null sin cuenta o si falla: se enseña «Maestria Clips». */
+  nombre: string | null;
+  /** `persona.email` de GET /api/sesion (tarjeta de abajo de la barra lateral); null sin sesión. */
+  email: string | null;
+  /** Errores sin arreglar (GET /api/errores?estado=pendientes), para el contador de «Errores» (P4); 0 si falla. */
+  errores: number;
+}
+
+export async function cargarEstadoCabecera(): Promise<EstadoCabecera> {
+  const s = await llamar<{ hay_cuenta: boolean; sesion_abierta: boolean; persona?: { email?: unknown } | null }>("/api/sesion");
+  if (s.error || (!s.datos.sesion_abierta && !s.datos.hay_cuenta)) return { sesion: false, nombre: null, email: null, errores: 0 };
+  // Sin sesión, el nombre sale de GET /api/marca/publica (regla 39), que no pide sesión.
+  const sesion = s.datos.sesion_abierta;
+  const [m, e] = await Promise.all([
+    llamar<{ nombre?: string | null }>(sesion ? "/api/marca" : "/api/marca/publica"),
+    sesion ? llamar<{ errores?: unknown }>("/api/errores?estado=pendientes") : null,
+  ]);
+  const nombre = !m.error && typeof m.datos.nombre === "string" && m.datos.nombre.trim() ? m.datos.nombre.trim() : null;
+  const email = sesion && typeof s.datos.persona?.email === "string" ? s.datos.persona.email : null;
+  const errores = e && !e.error && Array.isArray(e.datos.errores) ? e.datos.errores.length : 0;
+  return { sesion, nombre, email, errores };
+}
+
+/** Repaso visual A5: el enlace activo del menú lateral se ve entero (el menú se desplaza lo justo; la página no se mueve). */
+export function verEnlaceActivo(nav: HTMLElement | null): void {
+  const a = nav?.querySelector<HTMLElement>("a.on");
+  if (!nav || !a) return;
+  const n = nav.getBoundingClientRect();
+  const r = a.getBoundingClientRect();
+  if (r.bottom > n.bottom) nav.scrollTop += r.bottom - n.bottom;
+  else if (r.top < n.top) nav.scrollTop -= n.top - r.top;
+}
+
+/** Botón «Salir» (A4): DELETE /api/sesion y a /bienvenida. Solo se pinta con la sesión abierta. */
+function BotonSalir() {
+  const { t } = useIdioma();
+  const [saliendo, setSaliendo] = useState(false);
+  const [fallo, setFallo] = useState(false);
+
+  return (
+    <>
+      <button
+        type="button"
+        className="ic"
+        aria-label={t("app.salir")}
+        title={t("app.salir")}
+        disabled={saliendo}
+        onClick={async () => {
+          setSaliendo(true);
+          setFallo(false);
+          const r = await llamar("/api/sesion", { metodo: "DELETE" });
+          if (r.error) {
+            setSaliendo(false);
+            return setFallo(true);
+          }
+          // Recarga completa: ninguna pantalla se queda con datos de la sesión cerrada.
+          window.location.assign("/bienvenida");
+        }}
+      >
+        <LogOut />
+      </button>
+      {fallo && <span role="alert" className="chip mal basis-full !whitespace-normal">{t("g.salir_fallo")}</span>}
+    </>
+  );
+}
+
+/** Un enlace de la barra lateral, con su icono y, en «Errores», el contador (P4). */
+function EnlaceLateral({ e, activo, errores }: { e: EnlaceNav; activo: boolean; errores: number }) {
+  const { t } = useIdioma();
+  const Icono = e.icono;
+  const n = e.contador === "errores" ? errores : 0;
+  return (
+    <Link href={e.href} aria-current={activo ? "page" : undefined} className={activo ? "on" : undefined}>
+      <Icono />
+      {t(e.clave)}
+      {n > 0 && (
+        <>
+          <span className="num" aria-hidden="true">{n}</span>
+          <span className="sr-only">{` · ${t("f1.errores_contador", { n })}`}</span>
+        </>
+      )}
+    </Link>
+  );
+}
+
+/** Fecha de la cabecera en la hora de Mazatlán: «miércoles, 10 de diciembre» / «Wednesday, December 10». */
+export function fechaCabecera(fecha: Date, idioma: IdiomaInterfaz): string {
+  return new Intl.DateTimeFormat(idioma === "en" ? "en-US" : "es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: ZONA_APP }).format(fecha);
+}
+
+/** Saludo de Inicio según la hora de Mazatlán, con los cortes de la maqueta (13 h y 20 h). */
+export function claveSaludo(fecha: Date): ClaveTexto {
+  const h = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: ZONA_APP }).format(fecha));
+  return h < 13 ? "f6.saludo_manana" : h < 20 ? "f6.saludo_tarde" : "f6.saludo_noche";
+}
+
+/**
+ * Marco ya con su estado. `estado` null = aún no se sabe si hay sesión: se pinta el hueco de la barra lateral (salvo en la
+ * entrada) para que no salte. Los hijos van siempre en el mismo sitio del árbol, así la pantalla no se vuelve a montar al saberlo.
+ */
+export function CabeceraVista({
+  ruta,
+  pestana = null,
+  estado,
+  children,
+}: {
+  ruta: string;
+  pestana?: string | null;
+  estado: EstadoCabecera | null;
+  children?: React.ReactNode;
+}) {
+  const { t, idioma } = useIdioma();
+  const [abierto, setAbierto] = useState(false);
+  const [fecha, setFecha] = useState("");
+  const [saludo, setSaludo] = useState<ClaveTexto>("nav.bienvenida");
+  const botonMenu = useRef<HTMLButtonElement>(null);
+  const lateral = useRef<HTMLElement>(null);
+  // Al cerrar el cajón con Escape, ✕ o el fondo, el foco vuelve a ☰ (después de quitar `inert`, si no, no se puede enfocar).
+  const devolverFoco = useRef(false);
+  const sesion = estado?.sesion ?? false;
+  function cerrarCajon() {
+    devolverFoco.current = true;
+    setAbierto(false);
+  }
+  const conMarco = estado ? estado.sesion : ruta !== "/bienvenida";
+  const nombre = estado?.nombre ?? t("app.nombre");
+  const activo = enlaceActivo(ruta, pestana);
+  const menu = useRef<HTMLElement>(null);
+  const hayMenu = !!(sesion && estado);
+  useEffect(() => verEnlaceActivo(menu.current), [activo, hayMenu]);
+  // Inicio: el saludo (F6, como la maqueta); la entrada: «Bienvenida»; el resto: el nombre de su entrada del menú.
+  const titulo = t(ruta === "/" ? saludo : ruta === "/bienvenida" ? "f6.titulo_bienvenida" : (NAVEGACION.find((e) => e.href === activo)?.clave ?? "app.nombre"));
+
+  // La fecha y el saludo solo en el navegador: en el servidor saldrían los del momento de compilar.
+  useEffect(() => {
+    const ahora = new Date();
+    setFecha(fechaCabecera(ahora, idioma));
+    setSaludo(claveSaludo(ahora));
+  }, [idioma, ruta]);
+  useEffect(() => setAbierto(false), [ruta, pestana]);
+  useEffect(() => {
+    if (!abierto) {
+      if (devolverFoco.current) botonMenu.current?.focus();
+      devolverFoco.current = false;
+      return;
+    }
+    lateral.current?.querySelector<HTMLElement>("nav a")?.focus();
+    const tecla = (e: KeyboardEvent) => e.key === "Escape" && cerrarCajon();
+    // Si la ventana se ensancha con el cajón abierto, se cierra (si no, el contenido se quedaría inerte).
+    const ancho = window.matchMedia("(min-width: 900px)");
+    const alAnchar = () => ancho.matches && setAbierto(false);
+    window.addEventListener("keydown", tecla);
+    ancho.addEventListener("change", alAnchar);
+    return () => {
+      window.removeEventListener("keydown", tecla);
+      ancho.removeEventListener("change", alAnchar);
+    };
+  }, [abierto]);
+
+
+  return (
+    <div className={conMarco ? "app" : "app app-sin-sesion"}>
+      {/* Opción d: el título de la pestaña nombra la pantalla (VoiceOver lo anuncia al cambiar). React lo sube al <head>;
+          por eso el layout no fija metadata.title (Next lo volvería a poner al hidratar). */}
+      <title>{tituloDocumento(ruta, pestana, t)}</title>
+      {/* Opción d: con el menú lateral, el primer Tab salta directo a la pantalla (main#contenido). */}
+      {conMarco && <a href="#contenido" className="saltar">{t("d.saltar")}</a>}
+      {conMarco ? (
+        <aside id="lateral" ref={lateral} className={`lateral vidrio${abierto ? " abierta" : ""}`}>
+          <div className="marca">
+            <Link href="/" className="flex min-w-0 flex-1 items-center gap-[11px]">
+              <LogoMarca ruta={ruta} />
+              <span className="min-w-0">
+                <b className="block truncate">{nombre}</b>
+                <small>{t("f1.subtitulo")}</small>
+              </span>
+            </Link>
+            <button type="button" className="ic cerrar-cajon" aria-label={t("f1.cerrar_menu")} onClick={cerrarCajon}>
+              <X />
+            </button>
+          </div>
+          {sesion && estado && (
+            <>
+              <nav ref={menu} className="nav" aria-label={t("a3.nav_principal")}>
+                {SUELTOS.map((e) => (
+                  <EnlaceLateral key={e.href} e={e} activo={activo === e.href} errores={estado.errores} />
+                ))}
+                {GRUPOS_NAVEGACION.map((g) => (
+                  <div key={g.id} role="group" aria-labelledby={`grupo-${g.id}`}>
+                    <p id={`grupo-${g.id}`} className="grupo">{t(g.clave)}</p>
+                    {g.enlaces.map((e) => (
+                      <EnlaceLateral key={e.href} e={e} activo={activo === e.href} errores={estado.errores} />
+                    ))}
+                  </div>
+                ))}
+              </nav>
+              <div className="yo">
+                <div className="ava" aria-hidden="true">{(estado.email ?? nombre).charAt(0).toUpperCase()}</div>
+                {estado.email && <b className="min-w-0 flex-1 break-all leading-tight" title={estado.email}>{estado.email}</b>}
+                <span className="basis-full" aria-hidden="true" />
+                <SelectorIdioma compacto />
+                <span className="sp" />
+                <Link href="/ajustes" className="ic" aria-label={t("nav.ajustes")} title={t("nav.ajustes")}>
+                  <Settings />
+                </Link>
+                <BotonSalir />
+              </div>
+            </>
+          )}
+        </aside>
+      ) : null}
+      {abierto ? <div className="fondo-cajon" aria-hidden="true" onClick={cerrarCajon} /> : null}
+      <div className="principal" inert={abierto || undefined}>
+        {conMarco ? (
+          <header className="cabecera">
+            <button
+              ref={botonMenu}
+              type="button"
+              className="redondo boton-menu"
+              aria-label={t("f1.abrir_menu")}
+              aria-expanded={abierto}
+              aria-controls="lateral"
+              onClick={() => setAbierto(true)}
+            >
+              <Menu />
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="fecha">{fecha}</p>
+              {/* El título de la pantalla para lectores de pantalla es el <h1> de cada pantalla. */}
+              <p className="titulo" aria-hidden="true">{titulo}</p>
+            </div>
+            <BotonTema />
+          </header>
+        ) : (
+          <header className="barra-entrada">
+            <Link href="/bienvenida" className="flex min-w-0 items-center gap-3">
+              <LogoMarca ruta={ruta} />
+              <b className="min-w-0 break-words text-[15px]">{nombre}</b>
+            </Link>
+            <span className="sp" />
+            <SelectorIdioma />
+            <BotonTema className="btn btn-borde !px-2.5" />
+          </header>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Lee ?pestana= aparte (pide Suspense) para que el marco y la pantalla no esperen por él. */
+function LectorPestana({ alLeer }: { alLeer: (p: string | null) => void }) {
+  const p = useSearchParams()?.get("pestana") ?? null;
+  useEffect(() => alLeer(p), [p, alLeer]);
+  return null;
+}
+
+/** Se vuelve a leer al cambiar de pantalla, cuando Mi marca avisa (EVENTO_LOGO), al entrar en el onboarding (EVENTO_SESION) y al
+ * marcar un error como arreglado (EVENTO_ERRORES). */
+export function Cabecera({ children }: { children?: React.ReactNode }) {
+  const ruta = usePathname();
+  const [pestana, setPestana] = useState<string | null>(null);
+  const [estado, setEstado] = useState<EstadoCabecera | null>(null);
+  const [aviso, setAviso] = useState(0);
+  useEffect(() => {
+    const f = () => setAviso((n) => n + 1);
+    window.addEventListener(EVENTO_LOGO, f);
+    window.addEventListener(EVENTO_SESION, f);
+    window.addEventListener(EVENTO_ERRORES, f);
+    return () => {
+      window.removeEventListener(EVENTO_LOGO, f);
+      window.removeEventListener(EVENTO_SESION, f);
+      window.removeEventListener(EVENTO_ERRORES, f);
+    };
+  }, []);
+  useEffect(() => {
+    let vivo = true;
+    void cargarEstadoCabecera().then((e) => vivo && setEstado(e));
+    return () => {
+      vivo = false;
+    };
+  }, [ruta, pestana, aviso]);
+  return (
+    <>
+      <Suspense fallback={null}>
+        <LectorPestana alLeer={setPestana} />
+      </Suspense>
+      <CabeceraVista ruta={ruta} pestana={pestana} estado={estado}>
+        {children}
+      </CabeceraVista>
+    </>
+  );
+}

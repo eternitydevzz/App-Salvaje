@@ -1,0 +1,44 @@
+// Trabajos de fondo del modo central (los arranca instrumentation.ts): vaciar la bandeja cada 60 s (B4) y atender los
+// encargos de la persona cada 30 s (B5). En modo local no hacen nada. Nunca lanzan: un fallo se reintenta en la siguiente.
+import type Database from "better-sqlite3";
+import { hayCentral } from "./config";
+import { tokenCentralDeAlguna } from "./sesion-central";
+import { vaciarBandeja } from "./bandeja";
+import { atenderEncargos } from "./encargos";
+
+export const CADA_BANDEJA_MS = 60_000;
+export const CADA_ENCARGOS_MS = 30_000;
+
+/** Una pasada de la bandeja con el token de la sesión abierta; null si no toca (modo local o sin sesión). */
+export async function pasadaBandeja(db: Database.Database): Promise<{ enviadas: number; fallidas: number } | null> {
+  if (!hayCentral()) return null;
+  const sesion = await tokenCentralDeAlguna(db);
+  if (!sesion) return null;
+  return vaciarBandeja(db, sesion.token);
+}
+
+/** Una pasada de encargos con la sesión abierta (solo los de su persona); null si no toca. */
+export async function pasadaEncargos(db: Database.Database): Promise<number | null> {
+  if (!hayCentral()) return null;
+  const sesion = await tokenCentralDeAlguna(db);
+  if (!sesion) return null;
+  return atenderEncargos(db, sesion.token);
+}
+
+let temporizadores: NodeJS.Timeout[] = [];
+
+/** Arranca las pasadas de fondo (una vez). Devuelve false en modo local. */
+export function iniciarCentral(o: { db: () => Database.Database }): boolean {
+  if (!hayCentral() || temporizadores.length) return false;
+  const seguro = (f: () => Promise<unknown>) => () => void f().catch((e) => console.error("[mclips] central:", e));
+  temporizadores.push(setInterval(seguro(() => pasadaBandeja(o.db())), CADA_BANDEJA_MS));
+  temporizadores.push(setInterval(seguro(() => pasadaEncargos(o.db())), CADA_ENCARGOS_MS));
+  for (const t of temporizadores) t.unref?.();
+  return true;
+}
+
+/** Solo para pruebas. */
+export function pararCentral(): void {
+  for (const t of temporizadores) clearInterval(t);
+  temporizadores = [];
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "entrada.json de un motor (contracts/motores.md)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version_contrato", "trabajo_id", "motor", "marca_id", "entradas", "opciones", "carpeta_salida"],
+  "properties": {
+    "version_contrato": { "const": 1 },
+    "trabajo_id": { "type": "string", "pattern": "^[0-9A-Z]{26}$" },
+    "motor": { "enum": ["descargar", "transcribir", "recortar", "reelkit", "versiones", "limpiar", "huella", "carrusel", "voz", "avatar", "objeto3d"] },
+    "marca_id": { "type": "string", "pattern": "^[0-9A-Z]{26}$" },
+    "entradas": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^(?![/~])(?!.*\\.\\.)(?![A-Za-z]:).+$" }
+    },
+    "opciones": {
+      "type": "object",
+      "propertyNames": { "not": { "pattern": "([Cc]lave|CLAVE|[Kk]ey|KEY|[Tt]oken|TOKEN|[Ss]ecret|SECRET|[Cc]ontrasena|CONTRASENA|[Pp]assword|PASSWORD)" } }
+    },
+    "carpeta_salida": { "type": "string", "pattern": "^(?![/~])(?!.*\\.\\.).+/$" }
+  }
+}

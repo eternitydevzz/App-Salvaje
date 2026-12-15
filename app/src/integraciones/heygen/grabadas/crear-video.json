@@ -1,0 +1,5 @@
+{
+  "_origen": "Deducida de developers.heygen.com/docs/avatar-looks (POST /v3/videos, consultado el 8 dic 2026): la documentación dice que devuelve el id del vídeo. NO VERIFICADO si va dentro de «data» y con qué nombre (id o video_id). NO es una respuesta real.",
+  "status": 200,
+  "cuerpo": { "data": { "video_id": "video_simulado_123" } }
+}

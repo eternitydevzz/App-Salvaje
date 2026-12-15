@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Línea de progreso que un motor escribe por la salida estándar",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["progreso", "paso"],
+  "properties": {
+    "progreso": { "type": "number", "minimum": 0, "maximum": 1 },
+    "paso": { "type": "string", "minLength": 1 }
+  }
+}

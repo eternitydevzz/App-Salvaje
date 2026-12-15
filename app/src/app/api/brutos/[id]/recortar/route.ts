@@ -1,0 +1,27 @@
+// POST /api/brutos/:id/recortar: encola el recorte en clips puntuados. Pide antes la transcripción.
+import { ok, fallo, conSesion, leerJson, ErrorApiLocal } from "@/lib/api";
+import { leerBruto, rutaEnDatos } from "@/lib/brutos";
+import { colaDeLaApp } from "@/lib/trabajos";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export const POST = conSesion<{ id: string }>("bruto.recortar", async (req, ctx, { id }) => {
+  const bruto = leerBruto(ctx.db, ctx.marca_id, id);
+  if (!bruto) return fallo("no_encontrado", "No existe ese vídeo.", 404);
+  const video = rutaEnDatos(bruto.ruta);
+  const transcripcion = rutaEnDatos(bruto.transcripcion_ruta);
+  if (!transcripcion) throw new ErrorApiLocal("sin_transcripcion", "Primero hay que transcribir este vídeo.", 409);
+  if (!video) throw new ErrorApiLocal("archivo_falta", "No encuentro el archivo de este vídeo.");
+  const { max_clips } = await leerJson(req);
+  if (max_clips !== undefined && (!Number.isInteger(max_clips) || (max_clips as number) < 1 || (max_clips as number) > 20)) {
+    throw new ErrorApiLocal("datos_invalidos", "«max_clips» debe ser un número entero de 1 a 20.", 400, { mensaje_en: "\"max_clips\" must be a whole number from 1 to 20.", campo: "max_clips" });
+  }
+  const t = colaDeLaApp(ctx.db).encolar({
+    marca_id: ctx.marca_id,
+    persona_id: ctx.persona_id,
+    tipo: "recortar",
+    entrada: { entradas: { video, transcripcion }, opciones: max_clips === undefined ? {} : { max_clips }, dominio: { bruto_id: id } },
+  });
+  return ok({ trabajo_id: t.id }, 202);
+});

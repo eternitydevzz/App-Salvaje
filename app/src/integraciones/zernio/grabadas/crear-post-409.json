@@ -1,0 +1,5 @@
+{
+  "_origen": "Construida a partir de la documentación de Zernio (docs_search, 8 dic 2026). NO es una respuesta real. La documentación dice que 409 es «mismo contenido a la misma cuenta en 24 h». El cuerpo exacto NO lo he verificado.",
+  "status": 409,
+  "cuerpo": { "error": "Duplicate content", "code": "duplicate_content" }
+}

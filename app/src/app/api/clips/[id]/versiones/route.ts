@@ -1,0 +1,41 @@
+// GET /api/clips/:id/versiones (contrato, reglas 17 y 28): solo lectura, las versiones del clip con su gancho y su descripción (o null).
+// POST /api/clips/:id/versiones { titulo? } (contrato, regla 16): encola las 5 versiones de un clip (cada una limpia de metadatos).
+import { ok, fallo, conSesion, leerJson, ErrorApiLocal } from "@/lib/api";
+import { leerClip, rutaEnDatos } from "@/lib/brutos";
+import { colaDeLaApp } from "@/lib/trabajos";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const MAX_TITULO = 120;
+
+export const POST = conSesion<{ id: string }>("clip.versiones", async (req, ctx, { id }) => {
+  const { titulo } = await leerJson(req);
+  let tituloTexto: string | undefined;
+  if (titulo !== undefined) {
+    tituloTexto = typeof titulo === "string" ? titulo.trim() : "";
+    if (!tituloTexto || tituloTexto.length > MAX_TITULO) throw new ErrorApiLocal("datos_invalidos", `El título debe ser un texto de 1 a ${MAX_TITULO} caracteres.`, 400, {
+      mensaje_en: `The title must be a text of 1 to ${MAX_TITULO} characters.`,
+      campo: "titulo",
+    });
+  }
+  const clip = leerClip(ctx.db, ctx.marca_id, id);
+  if (!clip) return fallo("no_encontrado", "No existe ese clip.", 404);
+  const video = rutaEnDatos(clip.ruta);
+  if (!video) throw new ErrorApiLocal("archivo_falta", "No encuentro el vídeo de este clip.");
+  const t = colaDeLaApp(ctx.db).encolar({
+    marca_id: ctx.marca_id,
+    persona_id: ctx.persona_id,
+    tipo: "versiones",
+    entrada: { entradas: { video }, opciones: tituloTexto ? { titulo_texto: tituloTexto } : {}, dominio: { clip_id: clip.id } },
+  });
+  return ok({ trabajo_id: t.id }, 202);
+});
+
+export const GET = conSesion<{ id: string }>("clip.versiones_leer", async (_req, ctx, { id }) => {
+  if (!leerClip(ctx.db, ctx.marca_id, id)) return fallo("no_encontrado", "No existe ese clip.", 404);
+  const filas = ctx.db
+    .prepare("SELECT id, formato, limpio, gancho, descripcion FROM version WHERE clip_id = ? AND marca_id = ? AND eliminado_en IS NULL ORDER BY creado_en, id")
+    .all(id, ctx.marca_id) as { id: string; formato: string; limpio: number; gancho: string | null; descripcion: string | null }[];
+  return ok({ versiones: filas.map((v) => ({ id: v.id, formato: v.formato, limpio: v.limpio === 1, gancho: v.gancho, descripcion: v.descripcion })) });
+});

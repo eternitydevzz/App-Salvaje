@@ -1,0 +1,66 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [
+    {
+      "ruta": "salida/version_1.mp4",
+      "tipo": "video",
+      "bytes": 5000000
+    },
+    {
+      "ruta": "salida/version_2.mp4",
+      "tipo": "video",
+      "bytes": 5000000
+    },
+    {
+      "ruta": "salida/version_3.mp4",
+      "tipo": "video",
+      "bytes": 5000000
+    },
+    {
+      "ruta": "salida/version_4.mp4",
+      "tipo": "video",
+      "bytes": 5000000
+    },
+    {
+      "ruta": "salida/version_5.mp4",
+      "tipo": "video",
+      "bytes": 5000000
+    }
+  ],
+  "datos": {
+    "duracion_s": 60.0,
+    "versiones": [
+      {
+        "numero": 1,
+        "formato": "base",
+        "archivo": "salida/version_1.mp4",
+        "huella_dhash": [
+          "<16 hex>",
+          "<16 hex>"
+        ],
+        "cambios": {
+          "encuadre": [
+            1.0,
+            "centro"
+          ],
+          "velocidad": 1.0,
+          "recorte_final_s": 0.0,
+          "audio": "volume=1.0,highpass=f=80",
+          "color": ""
+        },
+        "intentos": 1
+      }
+    ]
+  },
+  "avisos": [],
+  "error": null,
+  "tiempos_s": {
+    "version_1": 20.0,
+    "version_2": 20.0,
+    "version_3": 20.0,
+    "version_4": 20.0,
+    "version_5": 20.0,
+    "total": 100.0
+  }
+}

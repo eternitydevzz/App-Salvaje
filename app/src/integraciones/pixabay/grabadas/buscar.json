@@ -1,0 +1,35 @@
+{
+  "_origen": "Forma tomada de la documentación de Pixabay (pixabay.com/api/docs, «Search Videos», 14 dic 2026). Ids, enlaces y autores inventados: no viene de una llamada real.",
+  "status": 200,
+  "cuerpo": {
+    "total": 3,
+    "totalHits": 3,
+    "hits": [
+      {
+        "id": 2000001, "pageURL": "https://pixabay.com/videos/ciudad-noche-2000001/", "type": "film", "tags": "city, night, skyline", "duration": 14,
+        "videos": {
+          "large": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000001-large.mp4", "width": 1920, "height": 1080, "size": 9000000, "thumbnail": "https://cdn.pixabay.com/video/2026/12/14/2000001-large.jpg" },
+          "medium": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000001-medium.mp4", "width": 1280, "height": 720, "size": 4000000, "thumbnail": "" },
+          "small": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000001-small.mp4", "width": 960, "height": 540, "size": 2000000, "thumbnail": "" },
+          "tiny": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000001-tiny.mp4", "width": 640, "height": 360, "size": 800000, "thumbnail": "" }
+        },
+        "user_id": 1, "user": "autor_prueba"
+      },
+      {
+        "id": 2000002, "pageURL": "https://pixabay.com/videos/vertical-2000002/", "type": "film", "tags": "money, coins", "duration": 9,
+        "videos": {
+          "large": { "url": "", "width": 0, "height": 0, "size": 0, "thumbnail": "" },
+          "medium": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000002-medium.mp4", "width": 1080, "height": 1920, "size": 5000000, "thumbnail": "" },
+          "small": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000002-small.mp4", "width": 720, "height": 1280, "size": 2500000, "thumbnail": "" },
+          "tiny": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000002-tiny.mp4", "width": 360, "height": 640, "size": 900000, "thumbnail": "" }
+        },
+        "user_id": 2, "user": "otro_autor"
+      },
+      {
+        "id": 2000003, "pageURL": "https://pixabay.com/videos/corto-2000003/", "type": "film", "tags": "short", "duration": 2,
+        "videos": { "large": { "url": "https://cdn.pixabay.com/video/2026/12/14/2000003-large.mp4", "width": 1920, "height": 1080, "size": 1, "thumbnail": "" } },
+        "user_id": 3, "user": "tercero"
+      }
+    ]
+  }
+}

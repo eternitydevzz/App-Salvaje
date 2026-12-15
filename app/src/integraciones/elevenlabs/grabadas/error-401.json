@@ -1,0 +1,5 @@
+{
+  "_origen": "Inventada para probar el 401 (clave inválida). El cuerpo exacto de ElevenLabs no está verificado.",
+  "status": 401,
+  "cuerpo": { "detail": { "status": "invalid_api_key", "message": "Invalid API key" } }
+}

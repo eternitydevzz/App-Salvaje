@@ -1,0 +1,138 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [
+    {
+      "ruta": "salida/reel.mp4",
+      "tipo": "video",
+      "bytes": 34000000
+    },
+    {
+      "ruta": "salida/calidad.json",
+      "tipo": "json",
+      "bytes": 3900
+    }
+  ],
+  "datos": {
+    "duracion_s": 27.2,
+    "segmentos_voz": 5,
+    "velocidad": 1.08,
+    "hyperframes": "0.10.10",
+    "calidad": {
+      "semaforo": "rojo",
+      "medidas": [
+        {
+          "id": "duracion",
+          "valor": 27.2,
+          "estado": "verde",
+          "texto_es": "Duración: 27,2 s (ideal 15–45 s).",
+          "texto_en": "Length: 27.2 s (ideal 15–45 s).",
+          "arreglo_es": ""
+        },
+        {
+          "id": "silencios",
+          "valor": 0,
+          "estado": "verde",
+          "texto_es": "Silencios de más de 0,35 s: 0.",
+          "texto_en": "Silences longer than 0.35 s: 0.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "hueco_maximo",
+          "valor": 0.28,
+          "estado": "verde",
+          "texto_es": "Hueco máximo entre palabras: 0,28 s.",
+          "texto_en": "Longest gap between words: 0.28 s.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "ritmo",
+          "valor": 3.1,
+          "estado": "verde",
+          "texto_es": "Ritmo: 3,1 palabras por segundo.",
+          "texto_en": "Pace: 3.1 words per second.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "primera_palabra",
+          "valor": 0.12,
+          "estado": "verde",
+          "texto_es": "La primera palabra llega a los 0,12 s.",
+          "texto_en": "First word at 0.12 s.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "palabras_3s",
+          "valor": 7,
+          "estado": "verde",
+          "texto_es": "Palabras en los 3 primeros segundos: 7.",
+          "texto_en": "Words in the first 3 seconds: 7.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "conector",
+          "valor": "Hoy",
+          "estado": "verde",
+          "texto_es": "Primera palabra: «Hoy».",
+          "texto_en": "First word: “Hoy”.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "gancho",
+          "valor": null,
+          "estado": "rojo",
+          "texto_es": "Sin gancho visible al empezar.",
+          "texto_en": "No visible hook at the start.",
+          "arreglo_es": "Añade un texto de gancho en el primer medio segundo."
+        },
+        {
+          "id": "cobertura",
+          "valor": 0.93,
+          "estado": "verde",
+          "texto_es": "Voz con subtítulos: 93 %.",
+          "texto_en": "Speech with captions: 93 %.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "resaltadas",
+          "valor": 6,
+          "estado": "verde",
+          "texto_es": "Palabras resaltadas: 6.",
+          "texto_en": "Highlighted words: 6.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "cambio_visual",
+          "valor": 4.1,
+          "estado": "ambar",
+          "texto_es": "Máximo sin cambio visual: 4,1 s.",
+          "texto_en": "Longest time without a visual change: 4.1 s.",
+          "arreglo_es": "Añade más zooms o escenas para que nada quede quieto más de 3,5 s."
+        },
+        {
+          "id": "cierre",
+          "valor": "GRATIS",
+          "estado": "verde",
+          "texto_es": "Cierre: «GRATIS».",
+          "texto_en": "Call to action: “GRATIS”.",
+          "arreglo_es": ""
+        },
+        {
+          "id": "volumen",
+          "valor": -14.2,
+          "estado": "verde",
+          "texto_es": "Volumen: -14,2 LUFS.",
+          "texto_en": "Loudness: -14.2 LUFS.",
+          "arreglo_es": ""
+        }
+      ]
+    }
+  },
+  "avisos": [],
+  "error": null,
+  "tiempos_s": {
+    "preparar": 3.0,
+    "render": 55.0,
+    "total": 59.0
+  }
+}

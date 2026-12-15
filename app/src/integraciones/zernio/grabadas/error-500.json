@@ -1,0 +1,5 @@
+{
+  "_origen": "Inventada para probar el manejo de un fallo del servidor. NO es una respuesta de Zernio.",
+  "status": 500,
+  "cuerpo": { "error": "Internal error" }
+}

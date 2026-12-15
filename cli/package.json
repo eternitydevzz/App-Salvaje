@@ -1,0 +1,30 @@
+{
+  "name": "mclips",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CLI mclips y servidor MCP (stdio) de Maestria Clips. Capa fina sobre la API local.",
+  "type": "module",
+  "bin": {
+    "mclips": "./mclips.ts",
+    "mclips-mcp": "./mcp.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "mcp": "node mcp.ts",
+    "arnes": "vitest run --config vitest.arnes.config.ts",
+    "tipos": "tsc --noEmit && tsc --noEmit -p tsconfig.integraciones.json",
+    "contrato": "vitest run cli/pruebas/contrato-app.test.ts",
+    "ensayo": "vitest run --config vitest.ensayo.config.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

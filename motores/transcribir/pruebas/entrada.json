@@ -1,0 +1,9 @@
+{
+  "version_contrato": 1,
+  "trabajo_id": "01JZ0000000000000000000001",
+  "motor": "transcribir",
+  "marca_id": "01JZ0000000000000000000002",
+  "entradas": { "video": "entrada/clip.mp4" },
+  "opciones": { "idioma": "es-latino", "modelo": "large-v3-turbo" },
+  "carpeta_salida": "salida/"
+}

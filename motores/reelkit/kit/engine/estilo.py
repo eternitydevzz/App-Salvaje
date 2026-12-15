@@ -1,0 +1,369 @@
+"""PARCHE Maestria Clips (2026-12-14): vocabulario de réplica del estilo copiado de un Reel.
+
+Claves opcionales del spec (spec.md, «Replicar un estilo»): `look` (letra, subtítulo, vídeo), `presenter.auto`,
+`transitions`, `hook` y `audio.sfx: "propios"`. Todo se sanea aquí con listas cerradas y números acotados: nada del spec
+entra crudo en el CSS ni en el JavaScript del render. Sin estas claves `leer` devuelve VACIO y build.py sale igual que
+antes.
+"""
+import html
+import re
+
+FUENTES = ("Inter", "Montserrat", "Outfit", "Nunito", "Oswald", "League Gothic", "Archivo Black", "Poppins", "Roboto",
+           "Open Sans", "Lato", "Playfair Display", "EB Garamond")
+TRANSICIONES = ("zoom_blur", "flash", "whip", "glitch", "shake")
+VACIO = {"font": None, "caption": None, "video": None, "auto": None, "trans": None, "hook": None, "audio": None,
+         "sin_barra": False}
+
+
+def _dic(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _num(v, lo, hi, defecto, entero=False):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return defecto
+    v = min(hi, max(lo, v))
+    return int(round(v)) if entero else round(float(v), 3)
+
+
+def _uno(v, opciones, defecto):
+    return v if v in opciones else defecto
+
+
+def _si(v, defecto):
+    return v if isinstance(v, bool) else defecto
+
+
+def leer(spec):
+    spec = _dic(spec)
+    look = _dic(spec.get("look"))
+    E = dict(VACIO)
+    marca = _dic(spec.get("brand")).get("font")
+    E["font"] = marca if marca in FUENTES else _uno(look.get("font"), FUENTES, None)
+    # Con un aspecto copiado no hay barra de progreso (es de la plantilla de serie), salvo look.progress: true.
+    E["sin_barra"] = bool(look) and look.get("progress") is not True
+    if isinstance(look.get("caption"), dict):
+        c = look["caption"]
+        E["caption"] = {
+            "size": _num(c.get("size"), 40, 140, 86, True), "weight": _uno(c.get("weight"), (700, 800, 900), 900),
+            "upper": _si(c.get("upper"), False), "color": _uno(c.get("color"), ("ink", "white"), "ink"),
+            "hl": _uno(c.get("hl"), ("box", "text"), "box"), "stroke": _num(c.get("stroke"), 0, 12, 0, True),
+            "shadow": _uno(c.get("shadow"), ("none", "soft", "hard"), "none"), "y": _num(c.get("y"), 300, 1650, 1012, True),
+            "lines": _uno(c.get("lines"), (1, 2), 1), "anim": _uno(c.get("anim"), ("pop", "rise", "type", "none"), "pop")}
+    if isinstance(look.get("video"), dict):
+        v = look["video"]
+        E["video"] = {"contrast": _num(v.get("contrast"), 0.8, 1.4, 1.0), "saturation": _num(v.get("saturation"), 0, 1.6, 1.0),
+                      "brightness": _num(v.get("brightness"), 0.8, 1.2, 1.0), "gradient": _num(v.get("gradient"), 0, 1, 0),
+                      "vignette": _num(v.get("vignette"), 0, 1, 0), "grain": _num(v.get("grain"), 0, 1, 0)}
+    auto = _dic(spec.get("presenter")).get("auto")
+    if isinstance(auto, dict):
+        E["auto"] = {"every": _num(auto.get("every"), 1, 6, 3, True), "zoom": _num(auto.get("zoom"), 1.0, 1.35, 1.15)}
+    if isinstance(spec.get("transitions"), dict):
+        T = spec["transitions"]
+        kinds = []
+        for k in T.get("kinds") if isinstance(T.get("kinds"), list) else []:
+            if k in TRANSICIONES and k not in kinds and len(kinds) < 4:
+                kinds.append(k)
+        E["trans"] = {"kinds": kinds, "intro": _uno(T.get("intro"), TRANSICIONES, None),
+                      "every": _num(T.get("every"), 1, 6, 1, True)}
+    if isinstance(spec.get("hook"), dict):
+        h = spec["hook"]
+        E["hook"] = {"words": _num(h.get("words"), 2, 8, 5, True), "dur": _num(h.get("dur"), 0.8, 4, 2.0),
+                     "style": _uno(h.get("style"), ("box", "plain", "caption"), "box"), "y": _num(h.get("y"), 250, 900, 420, True)}
+    a = _dic(spec.get("audio"))
+    if a.get("sfx") == "propios":
+        E["audio"] = {k: _si(a.get(k), True) for k in ("whoosh", "pop", "impact")}
+        E["audio"]["riser"] = _si(a.get("riser"), False)
+        E["audio"] = {k: E["audio"][k] for k in ("whoosh", "pop", "riser", "impact")}
+    return E
+
+
+def _familia(E):
+    return f"'{E['font']}', Inter, sans-serif"
+
+
+# ------------------------------------------------------------------ subtítulos
+SOMBRAS = {"none": "none", "soft": "0 4px 18px rgba(0,0,0,.55)", "hard": "0 5px 0 #000, 0 0 14px rgba(0,0,0,.6)"}
+
+
+def _sombra_y_trazo(E):
+    c = E["caption"] or {}
+    trazo = f"-webkit-text-stroke:{c['stroke']}px #000; paint-order:stroke fill;" if c.get("stroke") else ""
+    return f"{trazo} text-shadow:{SOMBRAS[c.get('shadow', 'hard')]};"
+
+
+def css_subtitulos(E, ctx):
+    if not E["font"] and not E["caption"]:
+        return ""
+    out = []
+    if E["font"]:
+        out.append(f".cap .in {{ font-family:{_familia(E)}; }}")
+    c = E["caption"]
+    if c:
+        color = "#fff" if c["color"] == "white" else ctx.INK
+        trazo = f"-webkit-text-stroke:{c['stroke']}px #000; paint-order:stroke fill;" if c["stroke"] else ""
+        mayus = "text-transform:uppercase;" if c["upper"] else ""
+        out.append(f".cap {{ top:{c['y']}px; }}")
+        out.append(f".cap .in, .cap.solo .in {{ font-size:{c['size']}px; font-weight:{c['weight']}; color:{color}; {mayus}"
+                   f"{trazo} text-shadow:{SOMBRAS[c['shadow']]}; }}")
+        if c["hl"] == "text":
+            out.append(f".cap .hl, .cap.solo .hl {{ background:none; color:{ctx.BLUE}; padding:0; text-shadow:{SOMBRAS[c['shadow']]}; }}")
+            out.append(f".cap .hl.g, .cap.solo .hl.g {{ background:none; color:{ctx.GREEN}; }}")
+        if c["lines"] == 2:
+            out.append(".cap .l1, .cap .l2 { display:block; }")
+            out.append(".cap .l1 { font-size:.6em; color:#fff; }")  # el dueño los quiso más grandes (14-dic)
+            out.append(".cap .in > .l1:only-child { font-size:.85em; }")  # grupo corto solo: que se lea
+            out.append(f".cap .l2 .w {{ color:{ctx.BLUE}; }} .cap .l2 .hl {{ color:#fff; }}")
+            out.append(".cap .l2 { white-space:nowrap; }")  # la grande nunca salta de renglón
+    return "\n  " + "\n  ".join(out)
+
+
+def juntar_sueltas(E, groups):
+    """Con subtítulo de dos líneas, una palabra suelta (el motor corta en cada pausa) se junta con el grupo siguiente:
+    sola salía diminuta y no se leía (demo del 14-dic)."""
+    c = E["caption"]
+    if not c or c["lines"] != 2:
+        return groups
+    out, i = [], 0
+    while i < len(groups):
+        g = groups[i]
+        if len(g) == 1 and i + 1 < len(groups) and groups[i + 1][0][1] - g[-1][2] < 0.8:
+            out.append(g + groups[i + 1]); i += 2
+        else:
+            out.append(g); i += 1
+    return out
+
+
+_TEXTO = re.compile(r"<[^>]*>")
+
+
+def juntar_palabras(E, spans):
+    c = E["caption"]
+    if not c or c["lines"] != 2:
+        return " ".join(spans)
+    if len(spans) < 3:  # grupo corto: solo la línea pequeña, como en los Reels de dos líneas
+        return f'<span class="l1">{" ".join(spans)}</span>'
+    # La línea grande lleva solo lo que cabe en un renglón (~960 px, ~0,58 em por letra); lo demás sube a la línea pequeña.
+    # A 120 px «un pinche esclavo» se partía en dos renglones (pedido del dueño, 14-dic).
+    cabe = int(960 / (c["size"] * 0.58))
+    largo = lambda xs: len(" ".join(_TEXTO.sub("", x) for x in xs))
+    k = len(spans) // 2
+    while k < len(spans) - 1 and largo(spans[k:]) > cabe:
+        k += 1
+    return f'<span class="l1">{" ".join(spans[:k])}</span><span class="l2">{" ".join(spans[k:])}</span>'
+
+
+def fin_del_gancho(E, words, t_cta):
+    """Segundo en que acaba el gancho (None si no hay): mientras dura, el gancho ES el subtítulo y abajo no sale nada."""
+    H = E["hook"]
+    if not H or not words:
+        return None
+    t0 = max(0.05, words[0][1])
+    fin = min(t0 + H["dur"], t_cta - 0.3)
+    return fin if fin > t0 + 0.3 else None
+
+
+def anim_subtitulo(E):
+    return E["caption"]["anim"] if E["caption"] else None
+
+
+def js_grupo(anim, gid, start):
+    if anim == "rise":
+        return f'tl.fromTo("#{gid} .in",{{y:40,opacity:0}},{{y:0,opacity:1,duration:.14,ease:"power3.out"}},{start:.3f});'
+    return f'tl.set("#{gid} .in",{{opacity:1}},{start:.3f});'
+
+
+def js_palabra(anim, wid, ws, primera):
+    if anim == "type":
+        return f'tl.fromTo("#{wid}",{{opacity:0}},{{opacity:1,duration:.01}},{ws:.3f});'
+    if anim == "rise" and not primera:
+        return f'tl.fromTo("#{wid}",{{opacity:0,y:14}},{{opacity:1,y:0,duration:.08,ease:"power2.out"}},{ws:.3f});'
+    return ""
+
+
+# ------------------------------------------------------------------ vídeo, transiciones y gancho
+# Sin «<», «>» ni comillas dobles: va en el <style> de index.html y el comprobador de HyperFrames no lo confunde con HTML.
+_GRANO = ("url(\"data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E"
+          "%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E"
+          "%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")")
+
+
+def tiempos_de_transicion(E, cortes, t_cta):
+    T = E["trans"]
+    if not T or not T["kinds"]:
+        return []
+    ts = sorted({round(t, 3) for t in cortes if 0.3 <= t <= t_cta - 0.3})
+    return [(t, T["kinds"][i % len(T["kinds"])]) for i, t in enumerate(ts[::T["every"]])]
+
+
+def _js_transicion(kind, t, ctx):
+    if kind == "zoom_blur":
+        ctx.sfx("trans", t)
+        return (f'tl.set("#pres-clip",{{filter:"blur(16px)"}},{t:.3f});'
+                f'tl.to("#pres-clip",{{filter:"blur(0px)",duration:.3,ease:"power2.out"}},{t:.3f});'
+                f'tl.set("#talk",{{scale:1.3}},{t:.3f});tl.to("#talk",{{scale:1,duration:.32,ease:"power3.out"}},{t:.3f});')
+    if kind == "whip":
+        ctx.sfx("trans", t)
+        return (f'tl.set("#pres-clip",{{filter:"blur(12px)"}},{t:.3f});'
+                f'tl.to("#pres-clip",{{filter:"blur(0px)",duration:.26,ease:"power2.out"}},{t:.3f});'
+                f'tl.set("#talk",{{x:-260}},{t:.3f});tl.to("#talk",{{x:0,duration:.26,ease:"power3.out"}},{t:.3f});')
+    if kind == "flash":
+        ctx.sfx("trans", t)
+        a = max(0.0, t - 0.1)
+        # Fogonazo de luz de película: entra rápido, tapa casi todo el cuadro y se va desplazándose (0,6 s).
+        return (f'tl.set("#fx-flash",{{x:-160,y:60}},{a:.3f});'
+                f'tl.to("#fx-flash",{{opacity:1,duration:.14,ease:"power2.out"}},{a:.3f});'
+                f'tl.to("#fx-flash",{{x:160,y:-60,duration:.6,ease:"none"}},{a:.3f});'
+                f'tl.to("#fx-flash",{{opacity:0,duration:.42,ease:"power2.in"}},{t + 0.12:.3f});')
+    if kind == "glitch":
+        ctx.sfx("trans", t, glitch=True)
+        pasos = [(0, 18, .6), (.04, -14, 0), (.08, 10, .5), (.12, 0, 0)]
+        return "".join(f'tl.set("#talk",{{x:{x}}},{t + d:.3f});tl.set("#fx-glitch",{{opacity:{o}}},{t + d:.3f});'
+                       for d, x, o in pasos)
+    ctx.sfx("trans", t)
+    from core import shake
+    return shake("#pres-clip", t, 14, 6)
+
+
+def palabras_del_gancho(E, words):
+    texto = " ".join(w[0].strip() for w in words[:E["hook"]["words"]])
+    if E["caption"] and E["caption"]["upper"]:
+        texto = texto.upper()
+    return html.escape(texto)
+
+
+def index(E, ctx, cortes, t_cta, words):
+    """Devuelve (css, html, js) para index.html. Vacío si el spec no trae nada de esto."""
+    css, body, js = [], [], []
+    if E["sin_barra"]:
+        css.append("#prog { display:none; }")
+    V = E["video"]
+    if V:
+        css.append(f"#talk {{ filter:contrast({V['contrast']}) saturate({V['saturation']}) brightness({V['brightness']}); }}")
+        if V["gradient"]:
+            body.append(f'<div id="fx-grad" data-layout-ignore aria-hidden="true" style="position:absolute;inset:0;z-index:7;'
+                        f'pointer-events:none;background:linear-gradient(to top, rgba(0,0,0,{0.8 * V["gradient"]:.2f}) 0%, '
+                        f'rgba(0,0,0,0) 48%)"></div>')
+        if V["vignette"]:
+            body.append(f'<div id="fx-vig" data-layout-ignore aria-hidden="true" style="position:absolute;inset:0;z-index:7;'
+                        f'pointer-events:none;background:radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 50%, '
+                        f'rgba(0,0,0,{0.7 * V["vignette"]:.2f}) 100%)"></div>')
+        if V["grain"]:
+            body.append(f'<div id="fx-grain" data-layout-ignore aria-hidden="true" style="position:absolute;left:-200px;top:-200px;'
+                        f'width:{1080 + 400}px;height:{1920 + 400}px;z-index:7;pointer-events:none;opacity:{0.14 * V["grain"]:.3f};'
+                        f'mix-blend-mode:overlay"></div>')
+            css.append(f"#fx-grain {{ background-image:{_GRANO}; }}")
+            js.append(f'tl.fromTo("#fx-grain",{{x:0,y:0}},{{x:-128,y:-96,duration:.25,ease:"steps(3)",'
+                      f'repeat:{int(ctx.DUR / 0.25)}}},0);')
+    T = E["trans"]
+    if T and (T["kinds"] or T["intro"]):
+        css.append("#talk { transform-origin:50% 40%; }")
+        body.append('<div id="fx-flash" data-layout-ignore aria-hidden="true" style="position:absolute;left:-25%;top:-15%;'
+                    'width:150%;height:130%;z-index:18;pointer-events:none;opacity:0;mix-blend-mode:screen;'
+                    'background:radial-gradient(ellipse at 42% 45%, #FFFFFF 0%, #FFF1C9 18%, #FFE3A3 30%, #FF9A3C 50%, '
+                    '#FF5E8A 70%, rgba(255,94,138,0) 92%)"></div>')
+        body.append(f'<div id="fx-glitch" data-layout-ignore aria-hidden="true" style="position:absolute;inset:0;z-index:18;'
+                    f'pointer-events:none;opacity:0;mix-blend-mode:difference;background:repeating-linear-gradient(0deg, '
+                    f'{ctx.BLUE} 0 18px, transparent 18px 74px)"></div>')
+        if T["intro"]:
+            js.append(_js_transicion(T["intro"], 0.05, ctx))
+        for t, kind in tiempos_de_transicion(E, cortes, t_cta):
+            js.append(_js_transicion(kind, t, ctx))
+    H = E["hook"]
+    fin = fin_del_gancho(E, words, t_cta)
+    if fin is not None:
+        t0 = max(0.05, words[0][1])
+        if True:
+            familia = _familia(E) if E["font"] else "Inter, sans-serif"
+            if H["style"] == "caption":
+                # Como el subtítulo de dos líneas: las primeras palabras pequeñas y blancas, el resto grande en el acento.
+                n = min(H["words"], len(words))
+                todas = palabras_del_gancho(E, words).split(" ")
+                k = max(1, (n + 1) // 2) if n > 1 else 0
+                peso = E["caption"]["weight"] if E["caption"] else 900
+                css.append(f"#hook span {{ font-family:{familia}; font-weight:{peso}; line-height:1.0; letter-spacing:-.01em; "
+                           f"{_sombra_y_trazo(E)} }}")
+                css.append("#hook .hl1 { display:block; color:#fff; font-size:52px; }")
+                css.append(f"#hook .hl2 {{ display:block; color:{ctx.BLUE}; font-size:118px; margin-top:-4px; }}")
+                dentro = (f'<span class="hl1">{" ".join(todas[:k])}</span>' if k else "") + \
+                         f'<span class="hl2">{" ".join(todas[k:])}</span>'
+            else:
+                fondo = (f"background:{ctx.BLUE};color:#fff;border-radius:20px;padding:10px 30px;" if H["style"] == "box"
+                         else f"color:#fff;text-shadow:{SOMBRAS['hard']};")
+                dentro = (f'<span style="display:inline-block;font-family:{familia};font-size:88px;font-weight:900;'
+                          f'line-height:1.05;letter-spacing:-.01em;{fondo}">{palabras_del_gancho(E, words)}</span>')
+            body.append(f'<div id="hook" data-layout-ignore style="position:absolute;left:60px;top:{H["y"]}px;width:960px;'
+                        f'text-align:center;z-index:22;opacity:0">{dentro}</div>')
+            js.append(f'tl.fromTo("#hook",{{scale:.4,opacity:0}},{{scale:1,opacity:1,duration:.3,ease:"back.out(2.2)"}},{t0:.3f});'
+                      f'tl.to("#hook",{{opacity:0,duration:.15}},{fin - 0.15:.3f});')
+            ctx.sfx("impact", t0)
+    A = E["audio"]
+    if A and A["riser"] and t_cta > 1.5:
+        ctx.sfx("riser", t_cta)
+    return "\n      ".join(css), "\n      ".join(body), "\n      ".join(js)
+
+
+# ------------------------------------------------------------------ sonido propio (motores/reelkit/sfx.py)
+PROPIOS = {"whoosh": [("whoosh_1.wav", .30, .6), ("whoosh_2.wav", .25, .6), ("whoosh_3.wav", .35, .6)],
+           "window": ("whoosh_suave.wav", .28, .45), "pop": ("pop.wav", .01, .5), "click": ("click.wav", .003, .7),
+           "typing": ("typing.wav", .003, .3), "coin": ("sparkle.wav", .15, .4), "ding": ("ding.wav", .01, .6),
+           "sparkle": ("sparkle.wav", .15, .4), "impact": ("impact.wav", .02, .7), "riser": ("riser.wav", 1.18, .45),
+           "glitch": ("glitch.wav", .02, .4)}
+
+
+def audio_propio(E, ctx, add):
+    A = E["audio"]
+    n = {}
+    for kind, t, kw in sorted(ctx.sfx_events, key=lambda e: e[1]):
+        k = n[kind] = n.get(kind, -1) + 1
+        if kind in ("cut", "trans"):
+            if t < 0.05 and kind == "cut":
+                continue
+            if kw.get("glitch"):
+                f, p, v = PROPIOS["glitch"]
+            elif A["whoosh"]:
+                f, p, v = PROPIOS["whoosh"][k % 3]
+            else:
+                continue
+            add(f"{kind}-{k}", f, t + 0.04, p, v, 1.0)
+        elif kind == "window":
+            if A["whoosh"]:
+                f, p, v = PROPIOS["window"]; add(f"win-{k}", f, t + 0.03, p, v, 0.8)
+        elif kind in ("row", "ladder"):
+            f, p, v = PROPIOS["pop"]; add(f"{kind}-{k}", f, t, p, v, 0.2)
+        elif kind == "tick":
+            f, p, v = PROPIOS["typing"]; add(f"tick-{k}", f, t, p, v, min(0.5, kw.get("dur", 0.5)))
+        elif kind == "reveal":
+            f, p, v = PROPIOS["sparkle"]; add(f"rev-{k}", f, t, p, v, 0.7)
+        elif kind == "hlpop":
+            if A["pop"]:
+                f, p, v = PROPIOS["pop"]; add(f"hl-{k}", f, t, p, v * 0.7, 0.15)
+        elif kind == "impact":
+            if A["impact"]:
+                f, p, v = PROPIOS["impact"]; add(f"imp-{k}", f, t, p, v, 1.0)
+        elif kind in PROPIOS:
+            f, p, v = PROPIOS[kind]
+            add(f"{kind}-{k}", f, t, p, v, {"ding": 1.4, "riser": 1.25}.get(kind, 0.5))
+    for i, t in enumerate(sorted(ctx.clicks)):
+        f, p, v = PROPIOS["click"]; add(f"click-{i}", f, t, p, v, 0.06)
+
+
+# ------------------------------------------------------------------ cierre en texto (cta.style "texto")
+def cta_texto(E, ctx, C, box, typ, dm):
+    """Cierre sin caja blanca ni flecha: «Comenta» pequeño y blanco, la palabra grande en el acento y el texto del DM debajo,
+    con la letra y la sombra del subtítulo copiado. Los textos los escribe la persona: van escapados."""
+    familia = _familia(E) if E["font"] else "Inter, sans-serif"
+    peso = E["caption"]["weight"] if E["caption"] else 900
+    body = (f'<div id="cta-txt" style="position:absolute;left:60px;top:700px;width:960px;text-align:center;opacity:0">'
+            f'<div id="cta-l">{html.escape(str(C.get("label", "Comenta")))}</div>'
+            f'<div id="cta-k">{html.escape(str(C["keyword"]))}</div>'
+            f'<div id="cta-d">{html.escape(str(C.get("dm_text", "y te mando el link por DM")))}</div></div>')
+    css = (f"\n  #cta-txt div {{ font-family:{familia}; font-weight:{peso}; line-height:1.0; {_sombra_y_trazo(E)} }}"
+           f"\n  #cta-l {{ color:#fff; font-size:56px; }}"
+           f"\n  #cta-k {{ color:{ctx.BLUE}; font-size:150px; margin:6px 0 14px; }}"
+           f"\n  #cta-d {{ color:#fff; font-size:46px; }}")
+    js = (f'tl.fromTo("#cta-txt",{{opacity:0,y:40}},{{opacity:1,y:0,duration:.3,ease:"power3.out"}},{box:.3f});'
+          f'tl.fromTo("#cta-k",{{scale:.4}},{{scale:1,duration:.32,ease:"back.out(2.4)"}},{typ:.3f});'
+          f'tl.fromTo("#cta-d",{{opacity:0}},{{opacity:1,duration:.2}},{dm:.3f});'
+          f'tl.to("#cta-k",{{scale:1.08,duration:.18,yoyo:true,repeat:3,ease:"sine.inOut"}},{dm + 0.3:.3f});')
+    return body, js, css

@@ -1,0 +1,9 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [{ "ruta": "salida/video.mp4", "tipo": "video", "bytes": 130000 }],
+  "datos": { "url": "https://www.instagram.com/reel/EJEMPLO/", "duracion_s": 10.0 },
+  "avisos": [],
+  "error": null,
+  "tiempos_s": { "total": 1.0 }
+}

@@ -1,0 +1,5 @@
+{
+  "_origen": "Inventada para probar el manejo de una clave mala. El cuerpo exacto de ScrapeCreators NO lo he verificado.",
+  "status": 401,
+  "cuerpo": { "success": false, "message": "Invalid API key" }
+}

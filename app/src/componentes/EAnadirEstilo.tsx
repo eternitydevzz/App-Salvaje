@@ -1,0 +1,183 @@
+"use client";
+// «Añadir estilo» en Estilos (B6 opción A, regla 26): formulario multipart a POST /api/estilos. Sin transcripción, la API la hace
+// con la muestra (202 + trabajo) y aquí se sigue con SeguirTrabajo. El estilo queda pendiente de validar: no se valida solo.
+import { useRef, useState } from "react";
+import type { TrabajoVisto } from "@/lib/seguir-trabajo";
+import { errorDeResultado } from "@/lib/pantallas-b";
+import { problemasEstilo, claveErrorCrearEstilo, formularioEstilo, medirVideo, type EstiloLista } from "@/lib/edicion-ui";
+import { SeguirTrabajo } from "./SeguirTrabajo";
+import { useIdioma } from "./Idioma";
+import { Palette, Plus, Upload } from "lucide-react";
+import { traducirError, type ErrorApi } from "@/lib/errores-ui";
+
+type Respuesta = { estilo: EstiloLista; trabajo_id?: string } | { error?: ErrorApi };
+
+/** Lo último que pasó al añadir: lo creado (y su transcripción, si la hace la app) o el fallo. */
+interface Hecho {
+  nombre: string;
+  trabajo?: string;
+  fin?: TrabajoVisto;
+}
+
+export function EAnadirEstilo({ alCambiar }: { alCambiar: () => void }) {
+  const { t, idioma } = useIdioma();
+  const [abierto, setAbierto] = useState(false);
+  const [nombre, setNombre] = useState("");
+  const [spec, setSpec] = useState<File | null>(null);
+  const [muestra, setMuestra] = useState<File | null>(null);
+  // R3-11: la duración de la muestra se mide al elegirla, para avisar de los 15 s sin subirla.
+  const [duracionMuestra, setDuracionMuestra] = useState<number | null>(null);
+  const [transcripcion, setTranscripcion] = useState<File | null>(null);
+  const [capturas, setCapturas] = useState<File[]>([]);
+  const [enviando, setEnviando] = useState(false);
+  const [fallo, setFallo] = useState<string | null>(null);
+  const [hechos, setHechos] = useState<Hecho[]>([]);
+  const formulario = useRef<HTMLFormElement>(null);
+  const muestraElegida = useRef<File | null>(null);
+
+  const datos = { nombre, spec, muestra, transcripcion, capturas, duracionMuestra };
+  const problemas = problemasEstilo(datos);
+  // Los avisos de nombre y archivos que faltan solo se enseñan si se intenta enviar; los de tamaño, en cuanto se eligen.
+  const [intentado, setIntentado] = useState(false);
+  const visibles = intentado ? problemas : problemas.filter((p) => p !== "e.add_err_nombre" && p !== "e.add_err_spec" && p !== "e.add_err_muestra");
+
+  function elegirMuestra(f: File | null) {
+    setMuestra(f);
+    setDuracionMuestra(null);
+    muestraElegida.current = f;
+    // Solo cuenta la medida del último archivo elegido.
+    if (f) void medirVideo(f).then((d) => muestraElegida.current === f && setDuracionMuestra(d));
+  }
+
+  function limpiar() {
+    setNombre("");
+    setSpec(null);
+    setMuestra(null);
+    setDuracionMuestra(null);
+    muestraElegida.current = null;
+    setTranscripcion(null);
+    setCapturas([]);
+    setIntentado(false);
+    formulario.current?.reset();
+  }
+
+  async function enviar(ev: React.FormEvent) {
+    ev.preventDefault();
+    setIntentado(true);
+    setFallo(null);
+    if (problemas.length) return;
+    setEnviando(true);
+    let estado = 0;
+    let json: Respuesta | null = null;
+    try {
+      const r = await fetch("/api/estilos", { method: "POST", body: formularioEstilo(datos), credentials: "same-origin", cache: "no-store" });
+      estado = r.status;
+      json = (await r.json().catch(() => null)) as Respuesta | null;
+    } catch {
+      /* sin red: se dice abajo */
+    }
+    setEnviando(false);
+    if (json && "estilo" in json) {
+      setHechos((h) => [{ nombre: json.estilo.nombre, trabajo: json.trabajo_id }, ...h]);
+      limpiar();
+      setAbierto(false);
+      alCambiar();
+      return;
+    }
+    const error: ErrorApi = (json && "error" in json && json.error) || { codigo: estado === 401 ? "sin_sesion" : "error_red", mensaje: "" };
+    const clave = claveErrorCrearEstilo(error.codigo);
+    // Regla 41: con la interfaz en inglés, el mensaje en inglés del servidor (más preciso) si lo trae; lo elige traducirError.
+    if (idioma === "en" && error.mensaje_en) return setFallo(traducirError(error, idioma).mensaje);
+    setFallo(clave ? t(clave) : error.mensaje || t("app.error_red"));
+  }
+
+  function terminado(trabajo: string, fin: TrabajoVisto) {
+    setHechos((h) => h.map((x) => (x.trabajo === trabajo ? { ...x, fin } : x)));
+    alCambiar();
+  }
+
+  const campoArchivo = (id: string, etiqueta: Parameters<typeof t>[0], ayuda: Parameters<typeof t>[0], accept: string, alElegir: (f: FileList | null) => void, multiple = false) => (
+    <div className="min-w-0">
+      <label className="et" htmlFor={id}>{t(etiqueta)}</label>
+      <input id={id} type="file" accept={accept} multiple={multiple} className="min-w-0 max-w-full" aria-describedby={`${id}-ayuda`} onChange={(e) => alElegir(e.target.files)} />
+      <p id={`${id}-ayuda`} className="sub mt-1">{t(ayuda)}</p>
+    </div>
+  );
+
+  return (
+    <div className="vidrio tarjeta">
+      <div className="fila">
+        <h2 className="flex items-center gap-2.5 text-lg font-semibold">
+          <Palette className="text-[var(--primario)]" aria-hidden="true" />
+          {t("e.add_titulo")}
+        </h2>
+        <span className="sp" />
+        {!abierto && (
+          <button type="button" data-anadir-estilo className="btn btn-primario" onClick={() => setAbierto(true)}>
+            <Plus aria-hidden="true" />
+            {t("e.add_abrir")}
+          </button>
+        )}
+      </div>
+      <p className="sub mt-2">{t("e.add_sub")}</p>
+
+      {abierto && (
+        <form ref={formulario} onSubmit={enviar} className="mt-2 flex flex-col" noValidate>
+          <label className="et" htmlFor="estilo-nombre">{t("e.add_nombre")}</label>
+          <input id="estilo-nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={60} autoComplete="off" />
+          <div className="grid gap-x-3 sm:grid-cols-2">
+            {campoArchivo("estilo-spec", "e.add_spec", "e.add_spec_ayuda", "application/json,.json", (f) => setSpec(f?.[0] ?? null))}
+            {campoArchivo("estilo-muestra", "e.add_muestra", "e.add_muestra_ayuda", "video/mp4,.mp4", (f) => elegirMuestra(f?.[0] ?? null))}
+            {campoArchivo("estilo-transcripcion", "e.add_transcripcion", "e.add_transcripcion_ayuda", "application/json,.json", (f) => setTranscripcion(f?.[0] ?? null))}
+            {campoArchivo("estilo-capturas", "e.add_capturas", "e.add_capturas_ayuda", "image/png,image/jpeg,image/webp", (f) => setCapturas(f ? Array.from(f) : []), true)}
+          </div>
+          {visibles.length > 0 && (
+            <ul role="alert" className="aviso-caja mt-3 flex flex-col gap-1">
+              {visibles.map((p) => <li key={p}>{t(p)}</li>)}
+            </ul>
+          )}
+          {fallo && <p role="alert" className="aviso-caja mt-3 [overflow-wrap:anywhere]">{fallo}</p>}
+          <div className="fila mt-[18px]">
+            <span className="sp" />
+            <button
+              type="button"
+              className="btn btn-borde"
+              disabled={enviando}
+              onClick={() => {
+                limpiar();
+                setFallo(null);
+                setAbierto(false);
+              }}
+            >
+              {t("e.add_cerrar")}
+            </button>
+            <button className="btn btn-primario" disabled={enviando}>
+              <Upload aria-hidden="true" />
+              {enviando ? t("e.add_enviando") : t("e.add_boton")}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {hechos.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-2">
+          {hechos.map((h, i) => (
+            <li key={h.trabajo ?? `${h.nombre}-${i}`} className="flex flex-col gap-2">
+              {!h.trabajo && <p role="status" className="aviso-caja info [overflow-wrap:anywhere]">{t("e.add_hecho", { nombre: h.nombre })}</p>}
+              {h.trabajo && !h.fin && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium [overflow-wrap:anywhere]">{t("e.add_transcribiendo", { nombre: h.nombre })}</span>
+                  <SeguirTrabajo id={h.trabajo} alTerminar={(fin) => terminado(h.trabajo as string, fin)} />
+                </div>
+              )}
+              {h.fin?.estado === "hecho" && <p role="status" className="aviso-caja info [overflow-wrap:anywhere]">{t("e.add_tr_hecha", { nombre: h.nombre })}</p>}
+              {h.fin?.estado === "fallido" && (
+                <p role="alert" className="aviso-caja [overflow-wrap:anywhere]">{t("e.add_tr_fallida", { nombre: h.nombre, error: errorDeResultado(h.fin.resultado, idioma) ?? t("trabajo.fallido") })}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,21 @@
+{
+  "_origen": "Construida a partir de https://zernio.com/openapi.json (PostGetResponse, ejemplo publishedPost) el 12 dic 2026. NO es una respuesta real. GET /v1/posts/{postId} → { post }; cada entrada de platforms[] trae publishedAt y, si el post desaparece de la plataforma, removedFromPlatformAt.",
+  "status": 200,
+  "cuerpo": {
+    "post": {
+      "_id": "65f1c0a9e2b5af0012ab34cd",
+      "content": "Texto del Trial Reel de prueba",
+      "status": "published",
+      "platforms": [
+        {
+          "platform": "instagram",
+          "accountId": "66b2e19d8c3f5a7e9d0b1c2d",
+          "status": "published",
+          "publishedAt": "2026-12-08T18:00:05Z",
+          "platformPostId": "17900000000000000",
+          "platformPostUrl": "https://www.instagram.com/reel/ABC123xyz/"
+        }
+      ]
+    }
+  }
+}

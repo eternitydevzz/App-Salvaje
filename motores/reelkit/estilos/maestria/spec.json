@@ -1,0 +1,42 @@
+{
+  "_nota": "Estilo de serie de Maestria Clips: la persona a pantalla completa, subtítulos blancos y el cierre «Comenta: PALABRA» al final. La palabra la pone la persona al editar (regla 48). Sin escenas: no pide capturas.",
+  "brand": {
+    "accent": "#1F7AF5",
+    "good": "#16A34A",
+    "bad": "#E5322D",
+    "ink": "#111111"
+  },
+  "footage": "assets/talk_tight.mp4",
+  "segments": "segments.json",
+  "transcript": "transcript.json",
+  "captions": {
+    "max_words": 3,
+    "highlight": [],
+    "green": [],
+    "join_next": [],
+    "no_break_after": [
+      "comenta"
+    ],
+    "break_before": []
+  },
+  "presenter": {
+    "face": [
+      540,
+      560
+    ]
+  },
+  "scenes": [],
+  "cta": {
+    "desde_el_final": 5.0,
+    "t": 0.0,
+    "keyword": "PALABRA",
+    "label": "Comenta:",
+    "box_at": 0.4,
+    "type_at": 1.0,
+    "dm_at": 1.6,
+    "dm_text": "y te mando el link por DM"
+  },
+  "audio": {
+    "sfx_gain": 0.7
+  }
+}

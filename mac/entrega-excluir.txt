@@ -1,0 +1,15 @@
+# Lo que NO va al cliente (mac/empaquetar.sh lo quita del árbol de cada entrega y de su historia).
+# Una ruta por línea, relativa a la raíz del repo. «!ruta» = excepción: sí va (archivo o carpeta).
+# Las líneas vacías y las que empiezan por # no cuentan.
+# Si quitas algo de aquí, entra en la entrega siguiente; si lo añades, sale de la siguiente (la historia ya entregada no cambia).
+
+# Prompts, relevos, informes, planes y maquetas del equipo (llevan rutas del equipo).
+docs
+# Guías para el cliente: sí van.
+!docs/INSTALAR.md
+!docs/PRUEBA-VOICEOVER.md
+
+# Herramientas internas del equipo (spec-kit y skills de Claude Code). Nada las lee al usar la app.
+specs
+.specify
+.claude

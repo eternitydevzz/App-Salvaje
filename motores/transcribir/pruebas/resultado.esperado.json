@@ -1,0 +1,9 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [{ "ruta": "salida/transcripcion.json", "tipo": "json", "bytes": 4200 }],
+  "datos": { "idioma": "es", "modelo": "large-v3-turbo", "duracion_s": 10.0, "segmentos": 3, "palabras": 41 },
+  "avisos": [],
+  "error": null,
+  "tiempos_s": { "extraer_audio": 0.1, "whisper": 4.0, "total": 4.2 }
+}

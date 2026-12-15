@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "resultado.json de un motor (contracts/motores.md)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version_contrato", "estado", "archivos", "datos", "avisos", "error", "tiempos_s"],
+  "properties": {
+    "version_contrato": { "const": 1 },
+    "estado": { "enum": ["ok", "error"] },
+    "archivos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ruta", "tipo", "bytes"],
+        "properties": {
+          "ruta": { "type": "string", "pattern": "^(?![/~])(?!.*\\.\\.).+$" },
+          "tipo": { "enum": ["video", "audio", "imagen", "texto", "json", "zip"] },
+          "bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "datos": { "type": "object" },
+    "avisos": { "type": "array", "items": { "type": "string" } },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["codigo", "mensaje", "detalle"],
+          "properties": {
+            "codigo": { "type": "string", "minLength": 1 },
+            "mensaje": { "type": "string", "minLength": 1 },
+            "detalle": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "tiempos_s": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0 } }
+  },
+  "allOf": [
+    { "if": { "properties": { "estado": { "const": "ok" } } }, "then": { "properties": { "error": { "type": "null" } } } },
+    { "if": { "properties": { "estado": { "const": "error" } } }, "then": { "properties": { "error": { "type": "object" } } } }
+  ]
+}

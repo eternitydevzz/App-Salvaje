@@ -1,0 +1,19 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [
+    { "ruta": "salida/clip_1.mp4", "tipo": "video", "bytes": 900000 },
+    { "ruta": "salida/clip_2.mp4", "tipo": "video", "bytes": 900000 }
+  ],
+  "datos": {
+    "duracion_s": 130.0,
+    "clips": [
+      { "id": "C1", "inicio": 0.0, "fin": 60.1, "puntuacion": 62, "gancho": "…", "tipo_gancho": "otro",
+        "partes": { "hook": 0.4, "duration": 1, "density": 0.5, "pauses": 1, "questions": 0, "numbers": 0, "ending": 1 },
+        "archivo": "salida/clip_1.mp4", "encuadre": "centrado" }
+    ]
+  },
+  "avisos": ["No está el detector de caras: el encuadre vertical es el centro del plano…"],
+  "error": null,
+  "tiempos_s": { "clip_1": 4.0, "clip_2": 4.0, "total": 8.2 }
+}

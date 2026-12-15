@@ -1,0 +1,25 @@
+{
+  "_origen": "Construida a partir de la documentación de Zernio (docs_search, 8 dic 2026). NO es una respuesta real. NO VERIFICADO: la documentación confirma que GET /v1/posts existe y pagina con page y limit (por defecto 1 y 10), pero no he visto su respuesta. La forma posts + pagination es una suposición copiada de GET /v1/analytics.",
+  "status": 200,
+  "cuerpo": {
+    "posts": [
+      {
+        "_id": "65f1c0a9e2b5af0012ab34cd",
+        "content": "Texto del Trial Reel de prueba",
+        "status": "published",
+        "createdAt": "2026-12-08T18:00:00Z",
+        "mediaItems": [{ "type": "video", "url": "https://media.zernio.com/temp/1234567890_abc123_clip.mp4" }],
+        "platforms": [{ "platform": "instagram", "accountId": "66b2e19d8c3f5a7e9d0b1c2d", "status": "published" }]
+      },
+      {
+        "_id": "65f1c0a9e2b5af0012ab3400",
+        "content": "Otro texto",
+        "status": "failed",
+        "createdAt": "2026-12-07T10:00:00Z",
+        "mediaItems": [{ "type": "video", "url": "https://media.zernio.com/temp/otro.mp4" }],
+        "platforms": [{ "platform": "instagram", "accountId": "66b2e19d8c3f5a7e9d0b1c2d", "status": "failed" }]
+      }
+    ],
+    "pagination": { "page": 1, "limit": 10, "total": 2, "pages": 1 }
+  }
+}

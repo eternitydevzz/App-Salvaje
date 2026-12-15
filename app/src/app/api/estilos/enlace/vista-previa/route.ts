@@ -1,0 +1,30 @@
+// POST /api/estilos/enlace/vista-previa { url, nombre } (diseño 2026-12-13 estilo-desde-enlace §2): paso 1 de 2.
+// Comprueba el enlace (solo Reels de Instagram) y el nombre, dice el gasto (1 crédito) y da un token. No gasta nada.
+import { ok, conSesion, leerJson, ErrorApiLocal } from "@/lib/api";
+import { emitirToken } from "@/lib/confirmacion";
+import { estadoTope } from "@/lib/competencia";
+import { leerSecreto, simulando } from "@/lib/conexiones";
+import { CREDITOS_ESTILO_ENLACE, pedidoEnlaceValido, quePasaraEnlace } from "@/lib/estilo-enlace";
+import type { VistaPrevia } from "@/contratos/tipos";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export const POST = conSesion("estilo.enlace_vista_previa", async (req, ctx) => {
+  const pedido = pedidoEnlaceValido(ctx.db, ctx.marca_id, await leerJson(req));
+  if (!simulando() && !leerSecreto(ctx.db, ctx.marca_id, "scrapecreators")) {
+    throw new ErrorApiLocal("sin_clave", "Falta la clave de ScrapeCreators. Añádela en Ajustes → Conexiones.", 400, { mensaje_en: "The ScrapeCreators key is missing. Add it in Settings → Connections." });
+  }
+  const tope = estadoTope(ctx.db, ctx.marca_id, CREDITOS_ESTILO_ENLACE);
+  const { token, caduca_en } = emitirToken("estilo_enlace", ctx.marca_id, pedido);
+  const vista: VistaPrevia & { requiere_confirmacion_extra: boolean; avisos_en: string[] } = {
+    ...quePasaraEnlace(pedido.url),
+    coste_creditos: CREDITOS_ESTILO_ENLACE,
+    avisos: tope.avisos,
+    avisos_en: tope.avisos_en,
+    token_confirmacion: token,
+    caduca_en,
+    requiere_confirmacion_extra: tope.supera,
+  };
+  return ok(vista);
+});

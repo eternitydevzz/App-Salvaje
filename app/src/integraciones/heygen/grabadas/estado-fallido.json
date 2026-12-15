@@ -1,0 +1,5 @@
+{
+  "_origen": "Recortada de la documentación de GET /v3/videos/{video_id} (failure_code y failure_message, valores de developers.heygen.com/docs/models/avatar-6). NO es una respuesta real.",
+  "status": 200,
+  "cuerpo": { "data": { "video_id": "video_simulado_123", "status": "failed", "failure_code": "moderation_rejected", "failure_message": "Rejected" } }
+}

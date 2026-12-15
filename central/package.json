@@ -1,0 +1,15 @@
+{
+  "name": "maestria-clips-central",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Central de Supabase de Maestria Clips v2: migraciones, RLS, semilla y sus pruebas contra el local.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "tipos": "bash scripts/tipos.sh"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "_origen": "Forma deducida de referencias/carrusel-creator-pro/app/src/lib/motor.ts (codexConectado: /logged in/i y no /not logged in/i sobre la salida de `codex login status`, codex-cli 0.158.0). El texto exacto de la salida NO lo he verificado.",
+  "version": { "codigo": 0, "salida": "codex-cli 0.158.0" },
+  "conectado": { "codigo": 0, "salida": "Logged in using ChatGPT" },
+  "desconectado": { "codigo": 1, "salida": "Not logged in" }
+}

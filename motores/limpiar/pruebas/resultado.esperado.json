@@ -1,0 +1,9 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [{ "ruta": "salida/clip.mp4", "tipo": "video", "bytes": 130000 }],
+  "datos": {},
+  "avisos": [],
+  "error": null,
+  "tiempos_s": { "total": 0.3 }
+}

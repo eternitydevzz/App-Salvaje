@@ -1,0 +1,13 @@
+{
+  "version_contrato": 1,
+  "estado": "error",
+  "archivos": [],
+  "datos": {},
+  "avisos": [],
+  "error": {
+    "codigo": "video_ilegible",
+    "mensaje": "No se pudo leer el vídeo. Prueba con otro archivo o expórtalo de nuevo.",
+    "detalle": "ffprobe: Invalid data found when processing input"
+  },
+  "tiempos_s": { "total": 0.4 }
+}

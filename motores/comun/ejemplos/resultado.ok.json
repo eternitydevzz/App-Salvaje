@@ -1,0 +1,9 @@
+{
+  "version_contrato": 1,
+  "estado": "ok",
+  "archivos": [{ "ruta": "salida/v1.mp4", "tipo": "video", "bytes": 1234567 }],
+  "datos": { "duracion_s": 58.2, "huella_dhash": ["a1b2c3d4e5f60718", "0f1e2d3c4b5a6978"] },
+  "avisos": [],
+  "error": null,
+  "tiempos_s": { "total": 41.0 }
+}

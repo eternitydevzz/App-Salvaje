@@ -1,0 +1,19 @@
+IMÁGENES ADJUNTAS:
+{IMAGENES}
+
+Crea un carrusel vertical 4:5 (1080 x 1350 px) para Instagram sobre AI, de {N} slides, con nuestra marca. Acabado premium.
+
+LO FIJO (no se toca):
+- Carrusel original: te adjunto sus slides y tu carrusel se parece a él en un 90 %. Cada slide tuyo reproduce su slide original: el mismo fondo (color, textura y cuadrícula), la misma escena y composición, el mismo tipo de ilustración (3D, dibujo, foto o captura), los mismos muñecos, mascotas y objetos, la misma cantidad de bloques, la misma letra y el mismo margen de arriba. Solo cambian tres cosas: el texto (el del guion), el color de acento (pasa al azul de la marca: titulares resaltados, líneas, botones, números, casillas y detalles) y la marca (su @, su logo, su contador, su lema y su pie, como la web, el "SWIPE" o el "NEXT:", no aparecen). Si la idea de un slide describe un diseño distinto del original, manda la idea. Las referencias de estilo de la marca adjuntas son solo para el acabado.
+- Azul de la marca: {AZUL}, sólido y plano, sin degradado, ni cian ni turquesa. Los logos de las herramientas y la ropa y los accesorios de muñecos y mascotas conservan sus colores.
+- Texto: escribe solo lo que va entre comillas en el guion, exacto y con todas sus tildes; los titulares no se cambian ni se acortan. En los titulares, la parte indicada va en azul y el resto del color del original, sin contorno. Subrayado a mano o caja de color solo donde el guion lo pide. Las notas escritas a mano, en manuscrita gris oscuro y, si el original lo lleva, con un trazo corto azul debajo. Todo en español; se dice "AI"; en inglés solo herramientas, marcas y los roles que el guion da en inglés.
+- Nada inventado: ningún otro texto, cifra, rótulo ni cartel, ni en la escena ni en el fondo, y ningún logo salvo los de las herramientas que nombra el guion. Donde el original tiene un texto que el guion no recoge, la superficie queda lisa.
+- Sin pie ni contador: ningún número de slide, contador, "swipe" ni pie. {SELLO}
+- Personaje: el de {FOTOS_PERSONAJE}, solo en los slides cuyo guion lo pide, con su misma cara (las fotos son su identidad: no copies ninguna tal cual). Ropa: {ROPA}. Una sola acción con las manos; nunca manos de más ni dedos raros.
+- La imagen ocupa todo el slide, de borde a borde, sin marco, y deja aire con el borde de abajo. Los {N} slides se ven como un mismo carrusel.
+
+CÓMO TRABAJAR: vas a generar los {N} slides uno detrás de otro. En la petición de cada imagen copia, tal cual, todo el bloque LO FIJO y la ficha completa de ese slide. No resumas ni omitas nada de LO FIJO en ninguna imagen.
+
+EL GUION DEL CARRUSEL:
+
+{SLIDES}

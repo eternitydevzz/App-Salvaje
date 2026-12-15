@@ -1,0 +1,5 @@
+{
+  "_origen": "Inventada: Pixabay responde 400 «[ERROR 400] \"key\" is invalid» con una clave mala (cuerpo de texto según su documentación; no verificado).",
+  "status": 400,
+  "cuerpo": "[ERROR 400] \"key\" is invalid"
+}

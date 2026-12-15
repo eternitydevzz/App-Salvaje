@@ -1,0 +1,24 @@
+{
+  "_origen": "Construida a partir de la documentación de Zernio (comprobada el 14 dic 2026: carrusel de Instagram = POST /v1/posts con varios mediaItems de tipo image, en orden, hasta 20, JPG o PNG de hasta 8 MB; la proporción la fija el primero). NO es una respuesta real: la forma es la del 201 de crear-post.json; la URL /p/ del carrusel y que Zernio devuelva los mediaItems NO están verificados.",
+  "status": 201,
+  "cuerpo": {
+    "message": "Post published successfully",
+    "post": {
+      "_id": "65f1c0a9e2b5af0012ab77ef",
+      "content": "Descripción del carrusel de prueba",
+      "status": "published",
+      "mediaItems": [
+        { "type": "image", "url": "https://media.zernio.com/temp/1234567890_abc123_1.jpg" },
+        { "type": "image", "url": "https://media.zernio.com/temp/1234567890_abc123_2.jpg" }
+      ],
+      "platforms": [
+        {
+          "platform": "instagram",
+          "accountId": "66b2e19d8c3f5a7e9d0b1c2d",
+          "status": "published",
+          "platformPostUrl": "https://www.instagram.com/p/CAR123xyz/"
+        }
+      ]
+    }
+  }
+}

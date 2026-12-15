@@ -1,0 +1,25 @@
+{
+  "_origen": "Recortada del ejemplo de respuesta 200 del OpenAPI de docs.scrapecreators.com (descargado el 8 dic 2026). NO es una respuesta real. GET /v1/instagram/post: data.xdt_shortcode_media con video_url, video_play_count, video_duration, edge_media_preview_like.count, taken_at_timestamp.",
+  "status": 200,
+  "cuerpo": {
+    "success": true,
+    "credits_remaining": 1000000,
+    "credits_charged": 1,
+    "data": {
+      "xdt_shortcode_media": {
+        "id": "3657869083548472514",
+        "shortcode": "DLDXI0fylTC",
+        "video_url": "https://scontent.cdninstagram.com/o1/v/ejemplo/DLDXI0fylTC.mp4",
+        "is_video": true,
+        "video_play_count": 425901,
+        "video_duration": 84.666,
+        "product_type": "clips",
+        "owner": { "id": "21393171", "username": "jane" },
+        "edge_media_to_caption": { "edges": [{ "node": { "text": "Texto del post de ejemplo" } }] },
+        "edge_media_to_parent_comment": { "count": 300 },
+        "edge_media_preview_like": { "count": 22926, "edges": [] },
+        "taken_at_timestamp": 1750272151
+      }
+    }
+  }
+}

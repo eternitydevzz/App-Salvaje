@@ -1,0 +1,815 @@
+// Publicar en Instagram por Zernio: validación, reglas FR-031 (4 días, 10 Trial Reels al día, 30-45 min) y envío.
+// Un Reel (version_id) o, desde C7, un carrusel cerrado (carrusel_id; regla 56): a este no le tocan los 4 días ni la huella.
+// Nunca se reintenta solo (FR-028b). La clave de idempotencia es el id de la publicación.
+import fs from "node:fs";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import type Database from "better-sqlite3";
+import { ErrorApiLocal } from "./api";
+import { carpetaDatos } from "./base";
+import { leerSecreto, simulando } from "./conexiones";
+import { registrarError } from "./registro";
+import { nuevoId } from "./ulid";
+import { ahoraIso, fechaHoraLocal } from "./fechas";
+import { crearClienteZernio, horaPublicacion } from "@/integraciones/zernio/cliente";
+import { seguirPublicacion } from "./estado-publicacion";
+import { traducirErrorZernio } from "./errores-zernio";
+import { ErrorIntegracion, type Fetch } from "@/integraciones/comun/http";
+import { ubicacionParaCuenta, type Ubicacion } from "./ubicaciones";
+import { ejecutarMotor, carpetaTrabajo } from "./motores";
+import { ERROR_CIERRE_PUBLICANDO } from "./cola";
+import { carruselParaPublicar, avisosLimitesCarrusel } from "./publicar-carrusel";
+import { alQuedarPublicada } from "./central/bandeja";
+
+const MIN = 60_000;
+const DIAS_ENTRE_REPETICIONES = 4;
+const MAXIMO_TRIAL_AL_DIA = 10;
+const MINUTOS_MINIMOS = 30;
+const MINUTOS_RECOMENDADOS = 45;
+
+export interface PedidoPublicar {
+  /** Lo que se publica: una versión (Reel) o un carrusel cerrado (C7). Siempre uno y solo uno. */
+  version_id: string | null;
+  carrusel_id: string | null;
+  cuenta_social_id: string;
+  tipo: "trial" | "normal";
+  texto: string;
+  /** ISO en el futuro; vacío = publicar ya. */
+  programada_para: string | null;
+  /** Si es un reintento manual: la publicación fallida o dudosa que se vuelve a enviar (FR-028b). */
+  reintentar_id: string | null;
+}
+
+export interface Preparada {
+  pedido: PedidoPublicar;
+  usuario: string;
+  zernio_cuenta_id: string;
+  /** El vídeo de la versión; en un carrusel, vacío (van `rutas_imagenes`). */
+  ruta_absoluta: string;
+  /** C7: los JPG del carrusel (1.jpg … N.jpg), en orden; vacío en un Reel. */
+  rutas_imagenes: string[];
+  huella: string | null;
+  avisos: string[];
+  /** Regla 36: la misma lista que `avisos`, en el mismo orden y con los mismos datos, en inglés. */
+  avisos_en: string[];
+  /** Regla 20: la ubicación que se escribirá en la copia que se sube (la de la cuenta o la de la marca). */
+  ubicacion: Ubicacion | null;
+}
+
+const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+
+function fechaLarga(d: Date, idioma: "es" | "en" = "es"): string {
+  return fechaHoraLocal(d, idioma);
+}
+
+/** Sin la clave de Zernio no se puede publicar ni leer métricas (fuera de simulación): todos lo dicen igual (H27, regla 41). */
+export function exigirClaveZernio(db: Database.Database, marca_id: string, simular: boolean): void {
+  if (!simular && !leerSecreto(db, marca_id, "zernio")) {
+    throw new ErrorApiLocal("sin_clave", "Falta la clave de Zernio. Añádela en Ajustes → Conexiones.", 400, { mensaje_en: "The Zernio key is missing. Add it in Settings → Connections." });
+  }
+}
+
+/** Valida el pedido, las reglas, el archivo y que esté la clave de Zernio. No escribe nada. */
+export function prepararPublicacion(db: Database.Database, marca_id: string, cuerpo: Record<string, unknown>, ahora: Date = new Date()): Preparada {
+  cuerpo = { ...cuerpo };
+  const reintentar_id = texto(cuerpo.reintentar_id) ?? null;
+  if (reintentar_id) {
+    const previa = db
+      .prepare("SELECT version_id, carrusel_id, cuenta_social_id, tipo, estado, zernio_post_id, error_id FROM publicacion WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
+      .get(reintentar_id, marca_id) as { version_id: string | null; carrusel_id: string | null; cuenta_social_id: string; tipo: string; estado: string; zernio_post_id: string | null; error_id: string | null } | undefined;
+    if (!previa) throw new ErrorApiLocal("no_encontrado", "No existe esa publicación.", 404, { mensaje_en: "That post does not exist." });
+    if (!reintentable(previa)) {
+      throw new ErrorApiLocal("no_reintentable", "Solo se pueden reintentar las publicaciones fallidas o las que quedaron dudosas.", 409, {
+        mensaje_en: "Only failed posts or posts left in doubt can be retried.",
+      });
+    }
+    if (enVuelo.has(reintentar_id)) throw new ErrorApiLocal("en_envio", "Esa publicación se está enviando ahora mismo. Espera a que termine.", 409, { mensaje_en: EN_ENVIO_EN });
+    // Un reintento repite exactamente lo que se intentó.
+    cuerpo = { ...cuerpo, version_id: previa.version_id, carrusel_id: previa.carrusel_id, cuenta_social_id: previa.cuenta_social_id, tipo: previa.tipo };
+  }
+  const version_id = texto(cuerpo.version_id);
+  const carrusel_id = texto(cuerpo.carrusel_id);
+  const cuenta_id = texto(cuerpo.cuenta_social_id);
+  if (version_id && carrusel_id) {
+    throw new ErrorApiLocal("datos_invalidos", "Elige una versión o un carrusel, no los dos.", 400, { mensaje_en: "Choose a version or a carousel, not both.", campo: "carrusel_id" });
+  }
+  if (!version_id && !carrusel_id) throw new ErrorApiLocal("datos_invalidos", "Falta la versión que quieres publicar.", 400, { mensaje_en: "The version to publish is missing.", campo: "version_id" });
+  if (!cuenta_id) throw new ErrorApiLocal("datos_invalidos", "Falta la cuenta donde publicar.", 400, { mensaje_en: "The account to publish to is missing.", campo: "cuenta_social_id" });
+  // Un carrusel siempre es publicación normal: los Trial son solo de Reels (regla 56).
+  const tipo = cuerpo.tipo === undefined ? (carrusel_id ? "normal" : "trial") : cuerpo.tipo;
+  if (tipo !== "trial" && tipo !== "normal") throw new ErrorApiLocal("datos_invalidos", "El tipo debe ser «trial» o «normal».", 400, { mensaje_en: "The type must be \"trial\" or \"normal\".", campo: "tipo" });
+  if (carrusel_id && tipo === "trial") {
+    throw new ErrorApiLocal("trial_no_carrusel", "Un carrusel no puede ir como Trial Reel: los Trial son solo de Reels. Publícalo como publicación normal.", 400, {
+      mensaje_en: "A carousel cannot go out as a Trial Reel: Trials are only for Reels. Publish it as a regular post.",
+      campo: "tipo",
+    });
+  }
+  let programada: Date | null = null;
+  if (cuerpo.programada_para !== undefined && cuerpo.programada_para !== null && cuerpo.programada_para !== "") {
+    programada = typeof cuerpo.programada_para === "string" ? new Date(cuerpo.programada_para) : new Date(NaN);
+    if (Number.isNaN(programada.getTime())) throw new ErrorApiLocal("datos_invalidos", "La fecha para programar no es válida (usa el formato 2026-12-31T18:00:00Z).", 400, { mensaje_en: "The scheduling date is not valid (use the format 2026-12-31T18:00:00Z).", campo: "programada_para" });
+    if (programada.getTime() <= ahora.getTime()) throw new ErrorApiLocal("datos_invalidos", "La fecha para programar ya pasó.", 400, { mensaje_en: "The scheduling date has already passed.", campo: "programada_para" });
+  }
+
+  const cuenta = db
+    .prepare("SELECT id, usuario, zernio_cuenta_id, estado FROM cuenta_social WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
+    .get(cuenta_id, marca_id) as { id: string; usuario: string; zernio_cuenta_id: string | null; estado: string } | undefined;
+  if (!cuenta) throw new ErrorApiLocal("no_encontrado", "No existe esa cuenta.", 404, { mensaje_en: "That account does not exist." });
+  if (cuenta.estado !== "activa") {
+    throw new ErrorApiLocal("cuenta_inactiva", `@${cuenta.usuario} está ${cuenta.estado}. Actívala antes de publicar.`, 400, {
+      mensaje_en: `@${cuenta.usuario} is not active (${cuenta.estado}). Activate it before publishing.`,
+    });
+  }
+  if (!cuenta.zernio_cuenta_id) {
+    throw new ErrorApiLocal("cuenta_sin_zernio", `@${cuenta.usuario} no tiene el identificador de Zernio. Añádelo en la cuenta antes de publicar.`, 400, {
+      mensaje_en: `@${cuenta.usuario} has no Zernio ID. Add it to the account before publishing.`,
+    });
+  }
+
+  if (carrusel_id) return prepararCarrusel(db, marca_id, carrusel_id, { cuenta: { ...cuenta, zernio_cuenta_id: cuenta.zernio_cuenta_id }, tipo, programada, ahora, reintentar_id, textoPedido: texto(cuerpo.texto) });
+
+  const v = db
+    .prepare("SELECT id, descripcion, huella_dhash, ruta, limpio FROM version WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL")
+    .get(version_id, marca_id) as { id: string; descripcion: string | null; huella_dhash: string | null; ruta: string | null; limpio: number } | undefined;
+  if (!v) throw new ErrorApiLocal("no_encontrado", "No existe esa versión.", 404, { mensaje_en: "That version does not exist." });
+  if (!v.limpio) {
+    throw new ErrorApiLocal("version_sin_limpiar", "A esta versión aún no se le han quitado los metadatos. Límpiala antes de publicar.", 400, {
+      mensaje_en: "The metadata has not been removed from this version yet. Clean it before publishing.",
+    });
+  }
+  const datos = path.resolve(carpetaDatos());
+  const absoluta = v.ruta ? path.resolve(datos, v.ruta) : null;
+  if (!absoluta || !absoluta.startsWith(datos + path.sep) || !fs.existsSync(absoluta) || !fs.statSync(absoluta).isFile()) {
+    throw new ErrorApiLocal("archivo_falta", "No encuentro el vídeo de esta versión. Puede que se haya movido o borrado.", 404, {
+      mensaje_en: "I can't find the video for this version. It may have been moved or deleted.",
+    });
+  }
+
+  exigirClaveZernio(db, marca_id, simulando());
+  const { avisos, avisos_en } = comprobarReglas(db, { cuenta, version: v, tipo, momento: programada ?? ahora, excluir: reintentar_id });
+  const textoFinal = texto(cuerpo.texto) ?? v.descripcion ?? "";
+  if (!textoFinal.trim()) {
+    // Se deja publicar (decisión del dueño), pero que no pille por sorpresa.
+    avisos.push("Esta versión no tiene descripción: se publicará sin texto. Escríbela en Versiones («Escribir descripciones») o pon un texto arriba.");
+    avisos_en.push("This version has no description: it will be published without text. Write it in Versions (“Write descriptions”) or enter a text above.");
+  }
+  return {
+    pedido: { version_id: v.id, carrusel_id: null, cuenta_social_id: cuenta.id, tipo, texto: textoFinal, programada_para: programada ? programada.toISOString() : null, reintentar_id },
+    usuario: cuenta.usuario,
+    zernio_cuenta_id: cuenta.zernio_cuenta_id,
+    ruta_absoluta: absoluta,
+    rutas_imagenes: [],
+    huella: v.huella_dhash,
+    avisos,
+    avisos_en,
+    ubicacion: ubicacionParaCuenta(db, marca_id, cuenta.id),
+  };
+}
+
+/**
+ * C7 (regla 56): la parte de prepararPublicacion propia de un carrusel. Solo `cerrado` y con sus JPG; texto por defecto,
+ * su descripción. Reglas: no aplican los 4 días ni la huella (son de vídeo); sí los 30 minutos entre subidas a la cuenta.
+ * Sin ubicación aparte: los JPG ya la llevan desde el cierre del carrusel (la de la marca).
+ */
+function prepararCarrusel(
+  db: Database.Database,
+  marca_id: string,
+  carrusel_id: string,
+  a: { cuenta: { id: string; usuario: string; zernio_cuenta_id: string }; tipo: "trial" | "normal"; programada: Date | null; ahora: Date; reintentar_id: string | null; textoPedido: string | undefined },
+): Preparada {
+  const c = carruselParaPublicar(db, marca_id, carrusel_id);
+  exigirClaveZernio(db, marca_id, simulando());
+  const { avisos, avisos_en } = comprobarReglas(db, { cuenta: a.cuenta, version: null, tipo: a.tipo, momento: a.programada ?? a.ahora, excluir: a.reintentar_id });
+  const textoFinal = a.textoPedido ?? c.descripcion ?? "";
+  if (!textoFinal.trim()) {
+    avisos.push("Este carrusel no tiene descripción: se publicará sin texto. Escríbela en Carruseles o pon un texto arriba.");
+    avisos_en.push("This carousel has no description: it will be published without text. Write it in Carousels or enter a text above.");
+  }
+  return {
+    pedido: { version_id: null, carrusel_id: c.id, cuenta_social_id: a.cuenta.id, tipo: a.tipo, texto: textoFinal, programada_para: a.programada ? a.programada.toISOString() : null, reintentar_id: a.reintentar_id },
+    usuario: a.cuenta.usuario,
+    zernio_cuenta_id: a.cuenta.zernio_cuenta_id,
+    ruta_absoluta: "",
+    rutas_imagenes: c.rutas,
+    huella: null,
+    avisos,
+    avisos_en,
+    ubicacion: null,
+  };
+}
+
+/** Instagram rechaza el Trial Reel de una cuenta con menos seguidores que esto (ensayo R3-11 del 12-dic). */
+export const SEGUIDORES_TRIAL = 200;
+
+/**
+ * Mejora 1 del informe de R3-11: antes de un Trial Reel, los seguidores de la cuenta en Zernio (lectura gratis). Si se
+ * sabe que no llega a 200, 422 trial_sin_seguidores: Instagram lo rechazaría. Si Zernio no da el dato (sin acceso a
+ * analíticas, la cuenta no aparece o falla), no bloquea: sigue como antes. Un Reel normal no pregunta nada.
+ */
+export async function exigirSeguidoresTrial(db: Database.Database, marca_id: string, p: Preparada, opciones: { fetch?: Fetch } = {}): Promise<void> {
+  if (p.pedido.tipo !== "trial" || p.pedido.carrusel_id) return;
+  let dato: { seguidores: number } | null = null;
+  try {
+    const zernio = crearClienteZernio({ clave: () => leerSecreto(db, marca_id, "zernio"), simular: simulando(), fetch: opciones.fetch });
+    dato = await zernio.seguidoresDeCuenta(p.zernio_cuenta_id);
+  } catch {
+    return;
+  }
+  if (!dato || dato.seguidores >= SEGUIDORES_TRIAL) return;
+  throw new ErrorApiLocal(
+    "trial_sin_seguidores",
+    `@${p.usuario} tiene ${dato.seguidores} seguidores según Zernio, e Instagram solo permite Trial Reels desde ${SEGUIDORES_TRIAL}. Publícalo como Reel normal.`,
+    422,
+    { mensaje_en: `@${p.usuario} has ${dato.seguidores} followers according to Zernio, and Instagram only allows Trial Reels from ${SEGUIDORES_TRIAL}. Publish it as a Regular Reel.`, campo: "tipo" },
+  );
+}
+
+/** Avisos de límites de la vista previa: los del vídeo (avisosLimitesInstagram) o, en un carrusel, 8 MB por imagen. */
+export async function avisosLimites(p: Preparada): Promise<{ avisos: string[]; avisos_en: string[] }> {
+  return p.pedido.carrusel_id ? avisosLimitesCarrusel(p.rutas_imagenes) : avisosLimitesInstagram(p.ruta_absoluta);
+}
+
+const UMBRAL_DHASH = 8; // el mismo que usa el motor de huella (motores/comun/huella.py)
+
+function bitsDistintos(a: bigint, b: bigint): number {
+  let x = a ^ b;
+  let n = 0;
+  while (x) {
+    n += Number(x & 1n);
+    x >>= 1n;
+  }
+  return n;
+}
+
+/** ¿Son el mismo vídeo? Media de bits distintos de la huella ≤ 8. Las huellas ilegibles o de fotogramas lisos no sirven para decidir. */
+export function huellasParecidas(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  try {
+    const x = (JSON.parse(a) as string[]).map((h) => BigInt("0x" + h));
+    const y = (JSON.parse(b) as string[]).map((h) => BigInt("0x" + h));
+    if (!x.length || x.length !== y.length) return false;
+    const lisa = (h: bigint) => h === 0n || h === (1n << 64n) - 1n;
+    if (x.some(lisa) || y.some(lisa)) return false;
+    return x.reduce((t, h, i) => t + bitsDistintos(h, y[i]), 0) / x.length <= UMBRAL_DHASH;
+  } catch {
+    return a === b; // no es una huella legible: solo vale si es exactamente la misma cadena
+  }
+}
+
+/** Regla 41: `en_envio` en inglés (vista previa y confirmar dicen lo mismo). */
+const EN_ENVIO_EN = "That post is being sent right now. Wait for it to finish.";
+
+/**
+ * Publicaciones que se están enviando ahora mismo en este proceso. Vive en globalThis (como el lector horario): la ruta
+ * de publicar y el lector (arrancado desde instrumentation.ts, empaquetado aparte) tienen que ver el mismo conjunto.
+ */
+const CLAVE_EN_VUELO = Symbol.for("mclips.publicacionesEnVuelo");
+type GlobalEnVuelo = typeof globalThis & { [CLAVE_EN_VUELO]?: Set<string> };
+export function publicacionesEnVuelo(): Set<string> {
+  const g = globalThis as GlobalEnVuelo;
+  return (g[CLAVE_EN_VUELO] ??= new Set<string>());
+}
+const enVuelo = publicacionesEnVuelo();
+
+/** Para buscarDuplicado: un post de Zernio cuyo id ya es de otra publicación de la app no puede ser esta. */
+function deOtraPublicacion(db: Database.Database, id: string): (zernioId: string) => boolean {
+  const q = db.prepare("SELECT 1 FROM publicacion WHERE zernio_post_id = ? AND id <> ? LIMIT 1");
+  return (zernioId) => !!q.get(zernioId, id);
+}
+
+/** Fallida, o dudosa (se envió y no sabemos si llegó): sin id de Zernio y con su error anotado. */
+export function reintentable(p: { estado: string; zernio_post_id: string | null; error_id: string | null }): boolean {
+  return p.estado === "fallida" || (p.estado === "pendiente" && p.zernio_post_id === null && p.error_id !== null);
+}
+
+/** Reglas FR-031 contra lo ya publicado o pendiente en esa cuenta. Devuelve avisos (y en inglés, regla 36); si se incumple, lanza. */
+function comprobarReglas(
+  db: Database.Database,
+  a: { cuenta: { id: string; usuario: string }; version: { id: string; huella_dhash: string | null } | null; tipo: string; momento: Date; excluir: string | null },
+): { avisos: string[]; avisos_en: string[] } {
+  const todas = db
+    .prepare(
+      `SELECT p.id, p.version_id, p.tipo, COALESCE(p.publicada_en, p.creado_en) AS cuando, v.huella_dhash AS huella
+         FROM publicacion p LEFT JOIN version v ON v.id = p.version_id
+        WHERE p.cuenta_social_id = ? AND p.estado IN ('pendiente','publicada') AND p.eliminado_en IS NULL`,
+    )
+    .all(a.cuenta.id) as { id: string; version_id: string | null; tipo: string; cuando: string; huella: string | null }[];
+  const previas = todas.filter((p) => p.id !== a.excluir);
+  const t = a.momento.getTime();
+  const avisos: string[] = [];
+  const avisos_en: string[] = [];
+
+  // Los 4 días y la huella son de vídeo: un carrusel (version null) no los mira (regla 56).
+  const version = a.version;
+  for (const p of version ? previas : []) {
+    const d = new Date(p.cuando).getTime();
+    const mismo = p.version_id === version!.id || huellasParecidas(version!.huella_dhash, p.huella);
+    if (mismo && Math.abs(t - d) < DIAS_ENTRE_REPETICIONES * 24 * 60 * MIN) {
+      const hasta = new Date(Math.max(t, d) + DIAS_ENTRE_REPETICIONES * 24 * 60 * MIN);
+      throw new ErrorApiLocal(
+        "regla_4_dias",
+        `Este vídeo ya se usó en @${a.cuenta.usuario} el ${fechaLarga(new Date(d))}. Debe pasar un mínimo de ${DIAS_ENTRE_REPETICIONES} días: puedes repetirlo desde el ${fechaLarga(hasta)}.`,
+        409,
+        { mensaje_en: `This video was already used on @${a.cuenta.usuario} on ${fechaLarga(new Date(d), "en")}. At least ${DIAS_ENTRE_REPETICIONES} days must pass: you can repeat it from ${fechaLarga(hasta, "en")}.` },
+      );
+    }
+  }
+
+  if (a.tipo === "trial") {
+    const ventana = previas.filter((p) => p.tipo === "trial" && Math.abs(t - new Date(p.cuando).getTime()) < 24 * 60 * MIN);
+    if (ventana.length >= MAXIMO_TRIAL_AL_DIA) {
+      throw new ErrorApiLocal("regla_10_al_dia", `@${a.cuenta.usuario} ya tiene ${ventana.length} Trial Reels en 24 horas (el máximo es ${MAXIMO_TRIAL_AL_DIA}). Espera a que pase la ventana.`, 409, {
+        mensaje_en: `@${a.cuenta.usuario} already has ${ventana.length} Trial Reels in 24 hours (the maximum is ${MAXIMO_TRIAL_AL_DIA}). Wait until the window has passed.`,
+      });
+    }
+  }
+
+  for (const p of previas) {
+    const d = new Date(p.cuando).getTime();
+    const hueco = Math.abs(t - d) / MIN;
+    if (hueco < MINUTOS_MINIMOS) {
+      const hasta = new Date(Math.max(t, d + MINUTOS_MINIMOS * MIN));
+      throw new ErrorApiLocal(
+        "regla_30_minutos",
+        `La última subida a @${a.cuenta.usuario} fue hace menos de ${MINUTOS_MINIMOS} minutos. Espera hasta las ${fechaLarga(hasta)} (lo ideal son ${MINUTOS_MINIMOS} a ${MINUTOS_RECOMENDADOS} minutos entre subidas).`,
+        409,
+        { mensaje_en: `The last upload to @${a.cuenta.usuario} was less than ${MINUTOS_MINIMOS} minutes ago. Wait until ${fechaLarga(hasta, "en")} (ideally ${MINUTOS_MINIMOS} to ${MINUTOS_RECOMENDADOS} minutes between uploads).` },
+      );
+    }
+    if (hueco < MINUTOS_RECOMENDADOS && !avisos.length) {
+      avisos.push(`Hay otra subida a @${a.cuenta.usuario} hace menos de ${MINUTOS_RECOMENDADOS} minutos: lo recomendable es dejar de ${MINUTOS_MINIMOS} a ${MINUTOS_RECOMENDADOS} minutos entre subidas.`);
+      avisos_en.push(`There is another upload to @${a.cuenta.usuario} less than ${MINUTOS_RECOMENDADOS} minutes away: it is best to leave ${MINUTOS_MINIMOS} to ${MINUTOS_RECOMENDADOS} minutes between uploads.`);
+    }
+  }
+  return { avisos, avisos_en };
+}
+
+/** Qué pasará al confirmar. `en` (regla 32): el mismo contenido en inglés, con los mismos datos (cuenta, fecha, texto y ubicación). */
+// ── Límites de Instagram (spec: «MP4 o MOV de 3 s a 15 min, máximo 300 MB, 9:16»). Solo avisan: no bloquean la publicación. ──
+export const LIMITE_INSTAGRAM_BYTES = 300 * 1024 * 1024;
+export const LIMITE_INSTAGRAM_MIN_S = 3;
+export const LIMITE_INSTAGRAM_MAX_S = 15 * 60;
+const ejecutar = promisify(execFile);
+
+/** Ancho, alto (ya girados si el vídeo lleva rotación) y duración con ffprobe; null si ffprobe no lo lee. */
+async function medirVideo(archivo: string): Promise<{ ancho: number; alto: number; duracion: number | null } | null> {
+  try {
+    const { stdout } = await ejecutar(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_tags=rotate:stream_side_data=rotation:format=duration", "-of", "json", archivo],
+      { timeout: 30_000 },
+    );
+    const j = JSON.parse(stdout) as { streams?: { width?: number; height?: number; tags?: { rotate?: string }; side_data_list?: { rotation?: number }[] }[]; format?: { duration?: string } };
+    const v = j.streams?.[0];
+    if (!v?.width || !v?.height) return null;
+    const giro = Math.abs(Number(v.tags?.rotate ?? v.side_data_list?.find((x) => x.rotation !== undefined)?.rotation ?? 0)) % 180;
+    const d = Number.parseFloat(j.format?.duration ?? "");
+    return { ancho: giro === 90 ? v.height : v.width, alto: giro === 90 ? v.width : v.height, duracion: Number.isFinite(d) && d > 0 ? d : null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Avisos de la vista previa si el vídeo se sale de los límites de Instagram: más de 300 MB, menos de 3 s, más de 15 min o no 9:16.
+ * El tamaño se mira siempre; la duración y la forma, solo si ffprobe puede leer el vídeo (si no, no se inventa nada).
+ * `avisos_en` (regla 36): los mismos, en el mismo orden y con los mismos datos, en inglés.
+ */
+export async function avisosLimitesInstagram(archivo: string): Promise<{ avisos: string[]; avisos_en: string[] }> {
+  const avisos: string[] = [];
+  const avisos_en: string[] = [];
+  const bytes = fs.statSync(archivo).size;
+  if (bytes > LIMITE_INSTAGRAM_BYTES) {
+    const mb = Math.round(bytes / 1024 / 1024);
+    avisos.push(`El vídeo pesa ${mb} MB y Instagram admite como máximo 300 MB: es probable que lo rechace. Vuelve a exportarlo más ligero antes de publicar.`);
+    avisos_en.push(`The video is ${mb} MB and Instagram accepts at most 300 MB: it will probably reject it. Export it lighter before publishing.`);
+  }
+  const m = await medirVideo(archivo);
+  if (m?.duracion != null && m.duracion < LIMITE_INSTAGRAM_MIN_S) {
+    const s = m.duracion.toFixed(1);
+    avisos.push(`El vídeo dura ${s.replace(".", ",")} s, menos de 3 segundos (el mínimo de Instagram): es probable que lo rechace. Usa un clip más largo.`);
+    avisos_en.push(`The video lasts ${s} s, less than 3 seconds (Instagram's minimum): it will probably reject it. Use a longer clip.`);
+  }
+  if (m?.duracion != null && m.duracion > LIMITE_INSTAGRAM_MAX_S) {
+    const min = Math.floor(m.duracion / 60);
+    const seg = Math.round(m.duracion % 60);
+    avisos.push(`El vídeo dura más de 15 minutos (${min} min ${seg} s), el máximo de Instagram: es probable que lo rechace. Recórtalo antes de publicar.`);
+    avisos_en.push(`The video is longer than 15 minutes (${min} min ${seg} s), Instagram's maximum: it will probably reject it. Trim it before publishing.`);
+  }
+  if (m && Math.abs(m.ancho * 16 - m.alto * 9) > m.alto * 9 * 0.01) {
+    avisos.push(`El vídeo mide ${m.ancho}×${m.alto} y no es vertical 9:16 (por ejemplo, 1080×1920): Instagram lo recortará o le pondrá bandas. Usa una versión vertical.`);
+    avisos_en.push(`The video is ${m.ancho}×${m.alto} and not vertical 9:16 (for example, 1080×1920): Instagram will crop it or add bars. Use a vertical version.`);
+  }
+  return { avisos, avisos_en };
+}
+
+export function describirPublicacion(p: Preparada, idioma: "es" | "en" = "es"): string {
+  const fecha = p.pedido.programada_para ? fechaLarga(new Date(p.pedido.programada_para), idioma) : null;
+  const n = p.rutas_imagenes.length;
+  if (p.pedido.carrusel_id && idioma === "en") {
+    const cuando = fecha ? `scheduled for ${fecha}` : "right now";
+    const reintento = p.pedido.reintentar_id ? "Retry: before sending I will check in Zernio that it is not already published. " : "";
+    return `${reintento}It will publish a carousel of ${n} images on @${p.usuario} ${cuando}, through Zernio. Text: “${p.pedido.texto || "(no text)"}”. The images carry the location they were given when the carousel was closed.`;
+  }
+  if (p.pedido.carrusel_id) {
+    const cuando = fecha ? `programado para el ${fecha}` : "ahora mismo";
+    const reintento = p.pedido.reintentar_id ? "Reintento: antes de enviar comprobaré en Zernio que no esté ya publicada. " : "";
+    return `${reintento}Se publicará un carrusel de ${n} imágenes en @${p.usuario} ${cuando}, a través de Zernio. Texto: «${p.pedido.texto || "(sin texto)"}». Las imágenes llevan la ubicación que se les puso al cerrar el carrusel.`;
+  }
+  if (idioma === "en") {
+    const que = p.pedido.tipo === "trial" ? "a Trial Reel (only non-followers will see it; you will graduate it by hand)" : "a regular Reel";
+    const cuando = fecha ? `scheduled for ${fecha}` : "right now";
+    const reintento = p.pedido.reintentar_id ? "Retry: before sending I will check in Zernio that it is not already published. " : "";
+    const donde = p.ubicacion ? `Location: ${p.ubicacion.ciudad}, ${p.ubicacion.pais}.` : "No location set: the video will go without a location.";
+    return `${reintento}It will publish ${que} on @${p.usuario} ${cuando}, through Zernio. Text: “${p.pedido.texto || "(no text)"}”. ${donde}`;
+  }
+  const que = p.pedido.tipo === "trial" ? "un Trial Reel (solo lo verán quienes no te siguen; lo graduarás tú a mano)" : "un Reel normal";
+  const cuando = fecha ? `programado para el ${fecha}` : "ahora mismo";
+  const reintento = p.pedido.reintentar_id ? "Reintento: antes de enviar comprobaré en Zernio que no esté ya publicada. " : "";
+  const donde = p.ubicacion ? `Ubicación: ${p.ubicacion.ciudad}, ${p.ubicacion.pais}.` : "Sin ubicación configurada: el vídeo irá sin ubicación.";
+  return `${reintento}Se publicará ${que} en @${p.usuario} ${cuando}, a través de Zernio. Texto: «${p.pedido.texto || "(sin texto)"}». ${donde}`;
+}
+
+export interface PublicacionHecha {
+  id: string;
+  estado: "pendiente" | "publicada";
+  tipo: "trial" | "normal";
+  version_id: string | null;
+  /** C7: el carrusel publicado (entonces version_id es null). */
+  carrusel_id: string | null;
+  cuenta_social_id: string;
+  zernio_post_id: string | null;
+  url: string | null;
+  publicada_en: string | null;
+  /** Regla 37: lo que la persona debe saber del resultado (p. ej. un 409 de duplicado sin id), en español y en inglés. */
+  avisos: string[];
+  avisos_en: string[];
+}
+
+/**
+ * Crea (o reintenta) la publicación, sube el vídeo y la manda a Zernio. Nunca se reintenta sola.
+ * - Zernio dice que falló, o falla algo antes de enviar → «fallida».
+ * - Se envió y no sabemos si llegó (sin respuesta, corte de red, 5xx) → sigue «pendiente» con su error: cuenta para las
+ *   reglas (no se duplica) y se puede reintentar a mano, comprobando antes en Zernio que no esté ya.
+ * - Sin red antes de subir nada → 503 `sin_conexion` (regla 22) sin dejar una publicación nueva.
+ */
+export async function publicar(
+  db: Database.Database,
+  ids: { marca_id: string; persona_id: string },
+  p: Preparada,
+  opciones: { fetch?: Fetch; simular?: boolean; seguir?: (id: string) => void } = {},
+): Promise<PublicacionHecha> {
+  const hecha = await publicarEnZernio(db, ids, p, opciones);
+  // v2 (B4): en modo central, la publicación (y su evento «subido») van a la bandeja del central. En modo local, nada.
+  if (hecha.estado === "publicada") alQuedarPublicada(db, hecha.id);
+  return hecha;
+}
+
+async function publicarEnZernio(
+  db: Database.Database,
+  ids: { marca_id: string; persona_id: string },
+  p: Preparada,
+  opciones: { fetch?: Fetch; simular?: boolean; seguir?: (id: string) => void },
+): Promise<PublicacionHecha> {
+  const simular = opciones.simular ?? simulando();
+  // R3-11 (hallazgo 2): si Zernio la deja en curso, se consulta a los pocos segundos (en segundo plano, nunca lanza).
+  const seguir = opciones.seguir ?? ((pid: string) => void seguirPublicacion(db, ids, pid, { fetch: opciones.fetch, simular }).catch(() => {}));
+  exigirClaveZernio(db, ids.marca_id, simular);
+  const reintento = p.pedido.reintentar_id;
+  const id = reintento ?? nuevoId();
+  if (enVuelo.has(id)) throw new ErrorApiLocal("en_envio", "Esa publicación se está enviando ahora mismo.", 409, { mensaje_en: EN_ENVIO_EN });
+  enVuelo.add(id);
+  let archivo = p.ruta_absoluta;
+  try {
+    if (p.ubicacion) archivo = await copiaConUbicacion(db, ids, id, p);
+    const zernio = crearClienteZernio({ clave: () => leerSecreto(db, ids.marca_id, "zernio"), simular, fetch: opciones.fetch });
+
+    if (reintento) {
+      // FR-028b: antes de volver a enviar, comprobar que Zernio no la tiene ya. Si no se puede comprobar, NO se reenvía.
+      let hallada;
+      try {
+        // Lo que se mandó la otra vez (publicacion.texto); en las de antes de la 0011, el texto de ahora.
+        const enviado = (db.prepare("SELECT texto FROM publicacion WHERE id = ?").get(id) as { texto: string | null }).texto;
+        hallada = await zernio.buscarDuplicado({ cuentaId: p.zernio_cuenta_id, texto: enviado ?? p.pedido.texto, desde: creadoEn(db, id), descartar: deOtraPublicacion(db, id) });
+      } catch (e) {
+        if (e instanceof ErrorIntegracion && e.codigo === "sin_conexion") {
+          // Regla 22: sin red → 503 sin_conexion, a Logs, y la publicación queda como estaba (no se ha enviado nada).
+          registrarError(db, { ...ids, sitio: "publicar.zernio", texto: `${e.codigo}: ${e.message}` });
+          throw new ErrorApiLocal("sin_conexion", e.message, 503);
+        }
+        throw new ErrorApiLocal("no_se_pudo_comprobar", `No pude comprobar en Zernio si ya estaba publicada${e instanceof ErrorIntegracion ? ` (${e.message})` : ""}. No la reenvío para no duplicarla: inténtalo en unos minutos.`, 502, {
+          mensaje_en: "I could not check in Zernio whether it was already published. I won't resend it so it is not duplicated: try again in a few minutes.",
+        });
+      }
+      if (hallada) {
+        const cuando = horaPublicacion(hallada) ?? ahoraIso();
+        db.prepare("UPDATE publicacion SET estado = 'publicada', zernio_post_id = ?, publicada_en = ?, error_id = NULL, actualizado_en = ? WHERE id = ?").run(hallada._id, cuando, ahoraIso(), id);
+        return { id, estado: "publicada", tipo: p.pedido.tipo, version_id: p.pedido.version_id, carrusel_id: p.pedido.carrusel_id, cuenta_social_id: p.pedido.cuenta_social_id, zernio_post_id: hallada._id, url: hallada.platforms?.find((x) => x.platformPostUrl)?.platformPostUrl ?? null, publicada_en: cuando, avisos: [], avisos_en: [] };
+      }
+      volverAComprobarReglas(db, p);
+      // actualizado_en = el último envío: desde ahí cuentan los plazos de resolverDudosas.
+      db.prepare("UPDATE publicacion SET estado = 'pendiente', error_id = NULL, publicada_en = ?, texto = ?, actualizado_en = ? WHERE id = ?").run(p.pedido.programada_para, p.pedido.texto, ahoraIso(), id);
+    } else {
+      volverAComprobarReglas(db, p);
+      const ahora = ahoraIso();
+      db.prepare(
+        `INSERT INTO publicacion (id, marca_id, persona_id, version_id, carrusel_id, cuenta_social_id, tipo, estado, publicada_en, texto, creado_en, actualizado_en)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?)`,
+      ).run(id, ids.marca_id, ids.persona_id, p.pedido.version_id, p.pedido.carrusel_id, p.pedido.cuenta_social_id, p.pedido.tipo, p.pedido.programada_para, p.pedido.texto, ahora, ahora);
+    }
+
+    const anotarError = (detalle: string): string => {
+      const e = registrarError(db, { ...ids, sitio: "publicar.zernio", texto: detalle });
+      db.prepare("UPDATE publicacion SET error_id = ?, actualizado_en = ? WHERE id = ?").run(e.id, ahoraIso(), id);
+      return e.id;
+    };
+    const fallar = (mensaje: string, detalle: string): never => {
+      anotarError(detalle || mensaje);
+      db.prepare("UPDATE publicacion SET estado = 'fallida', publicada_en = NULL, actualizado_en = ? WHERE id = ?").run(ahoraIso(), id);
+      throw new ErrorApiLocal("publicacion_fallida", `${mensaje} La publicación quedó como fallida: no se reintenta sola; puedes reintentarla tú.`, 502, {
+        mensaje_en: "Zernio could not publish it. The post was marked as failed: it is not retried automatically; you can retry it yourself. The details are in Logs → Errors.",
+      });
+    };
+
+    /**
+     * Regla 37 (N6): Zernio dice 409 (ese contenido ya está en la cuenta): se busca su post para guardar el id.
+     * Si no aparece (o no se puede mirar), queda «pendiente» sin id y con su error anotado: dudosa, reintentable a mano
+     * (el reintento vuelve a buscar antes de enviar) y lib/cola.ts no la toma por una publicación interrumpida.
+     */
+    const resolverDuplicado = async (): Promise<PublicacionHecha> => {
+      let hallada: Awaited<ReturnType<typeof zernio.buscarDuplicado>> = null;
+      let fallo = "";
+      try {
+        hallada = await zernio.buscarDuplicado({ cuentaId: p.zernio_cuenta_id, texto: p.pedido.texto, desde: creadoEn(db, id), descartar: deOtraPublicacion(db, id) });
+      } catch (e) {
+        fallo = e instanceof Error ? e.message : String(e);
+      }
+      const base = { id, tipo: p.pedido.tipo, version_id: p.pedido.version_id, carrusel_id: p.pedido.carrusel_id, cuenta_social_id: p.pedido.cuenta_social_id };
+      if (hallada) {
+        // Programada y aún sin salir: pendiente con su id; si no, publicada.
+        const programada = !!p.pedido.programada_para && hallada.status !== "published";
+        const estado = programada ? "pendiente" : "publicada";
+        const cuando = programada ? p.pedido.programada_para : (horaPublicacion(hallada) ?? ahoraIso());
+        db.prepare("UPDATE publicacion SET estado = ?, zernio_post_id = ?, publicada_en = ?, error_id = NULL, actualizado_en = ? WHERE id = ?").run(estado, hallada._id, cuando, ahoraIso(), id);
+        return { ...base, estado, zernio_post_id: hallada._id, url: hallada.platforms?.find((x) => x.platformPostUrl)?.platformPostUrl ?? null, publicada_en: cuando, avisos: [], avisos_en: [] };
+      }
+      anotarError(`duplicado (409): Zernio dice que ya tenía este contenido en @${p.usuario}, pero no encontré su publicación${fallo ? ` (${fallo})` : ""}.`);
+      db.prepare("UPDATE publicacion SET estado = 'pendiente', zernio_post_id = NULL, actualizado_en = ? WHERE id = ?").run(ahoraIso(), id);
+      return {
+        ...base,
+        estado: "pendiente",
+        zernio_post_id: null,
+        url: null,
+        publicada_en: p.pedido.programada_para,
+        avisos: [`Zernio dice que ya tenía este mismo contenido en @${p.usuario} (409), pero no encontré esa publicación en su lista. Queda pendiente: míralo en Zernio y, si no está, reintenta desde aquí (la app lo comprobará antes para no duplicarla).`],
+        avisos_en: [`Zernio says it already had this same content on @${p.usuario} (409), but I could not find that post in its list. It stays pending: check it in Zernio and, if it is not there, retry from here (the app will check first so it is not duplicated).`],
+      };
+    };
+
+    let fase: "subida" | "envio" = "subida";
+    try {
+      // C7: un carrusel sube cada JPG en orden (presign + PUT, image/jpeg) y manda las imágenes en ese orden.
+      const medios: { videoUrl?: string; imagenes?: string[] } = {};
+      if (p.pedido.carrusel_id) {
+        medios.imagenes = [];
+        for (const [i, ruta] of p.rutas_imagenes.entries()) {
+          medios.imagenes.push(await zernio.subirImagen({ nombre: `${id}-${i + 1}.jpg`, tipo: "image/jpeg", datos: fs.readFileSync(ruta) }));
+        }
+      } else {
+        medios.videoUrl = await zernio.subirVideo({ nombre: `${id}.mp4`, tipo: "video/mp4", datos: fs.readFileSync(archivo) });
+      }
+      fase = "envio";
+      const r = await zernio.crearPublicacion({
+        cuentaId: p.zernio_cuenta_id,
+        texto: p.pedido.texto,
+        ...medios,
+        trial: p.pedido.tipo === "trial" ? "MANUAL" : null,
+        claveIdempotencia: id, // el mismo id en cada reintento: Zernio no la duplica
+        programadaPara: p.pedido.programada_para ?? undefined,
+      });
+      if (r.estado === "fallida") return fallar("Zernio no pudo publicar.", r.errores.join("; "));
+      if (r.duplicado) return await resolverDuplicado();
+      const publicada = r.estado === "publicada";
+      const cuando = publicada ? (r.publicadaEn ?? ahoraIso()) : p.pedido.programada_para;
+      db.prepare("UPDATE publicacion SET estado = ?, zernio_post_id = ?, publicada_en = ?, error_id = NULL, actualizado_en = ? WHERE id = ?").run(r.estado, r.postId, cuando, ahoraIso(), id);
+      if (r.estado === "pendiente" && r.postId && !p.pedido.programada_para) seguir(id);
+      return { id, estado: r.estado, tipo: p.pedido.tipo, version_id: p.pedido.version_id, carrusel_id: p.pedido.carrusel_id, cuenta_social_id: p.pedido.cuenta_social_id, zernio_post_id: r.postId, url: r.url, publicada_en: cuando, avisos: [], avisos_en: [] };
+    } catch (e) {
+      if (e instanceof ErrorApiLocal) throw e;
+      if (e instanceof ErrorIntegracion) {
+        const detalle = `${e.codigo}${e.status ? ` (${e.status})` : ""}: ${e.detalle ?? e.message}`;
+        if (fase === "subida" && e.codigo === "sin_conexion") {
+          // Regla 22 (N6): sin red antes de subir nada → 503 sin_conexion con el error en Logs. No queda una «fallida» nueva:
+          // la fila recién creada se quita (no llegó nada a Zernio); un reintento sigue siendo la fallida que ya era.
+          if (reintento) {
+            anotarError(detalle);
+            db.prepare("UPDATE publicacion SET estado = 'fallida', publicada_en = NULL, actualizado_en = ? WHERE id = ?").run(ahoraIso(), id);
+          } else {
+            registrarError(db, { ...ids, sitio: "publicar.zernio", texto: detalle });
+            db.prepare("DELETE FROM publicacion WHERE id = ?").run(id);
+          }
+          throw new ErrorApiLocal("sin_conexion", e.message, 503);
+        }
+        if (fase === "envio" && (e.status === null || e.status >= 500)) {
+          anotarError(detalle);
+          throw new ErrorApiLocal(
+            "publicacion_incierta",
+            `${e.message} No sé si Zernio llegó a recibirla: míralo en Zernio. Si no está, reintenta desde aquí (la app lo comprobará antes para no duplicarla).`,
+            502,
+            { mensaje_en: "I don't know whether Zernio received it: check in Zernio. If it is not there, retry from here (the app will check first so it is not duplicated)." },
+          );
+        }
+        return fallar(e.message, detalle);
+      }
+      return fallar("No se pudo publicar.", (e as Error)?.message || String(e));
+    }
+  } finally {
+    enVuelo.delete(id);
+    if (p.ubicacion) fs.rmSync(carpetaTrabajo(id), { recursive: true, force: true }); // carpeta temporal de la copia (lleva el id de la publicación, no el de un trabajo)
+  }
+}
+
+/** Q2-2: una dudosa no se mira hasta pasados estos minutos (puede estar enviándose aún). */
+export const MINUTOS_ANTES_DE_RESOLVER = 10;
+/** Q2-2: pasadas estas horas sin aparecer en Zernio, la dudosa pasa a «fallida». */
+export const HORAS_PARA_DAR_POR_FALLIDA = 24;
+/** Q2-2: el error que queda en una dudosa que no aparece en Zernio en 24 h. En inglés: errorEnDePublicacion. */
+export const ERROR_DUDOSA_NO_APARECE = "Esta publicación no aparece en Zernio 24 horas después de enviarla. Mira en Instagram si está: si no está, vuelve a publicarla; si está, no la publiques otra vez.";
+
+/**
+ * Q2-2: las «pendiente» sin id de Zernio (un 409 sin post hallado, o un envío sin respuesta) no se quedan así para siempre.
+ * Lo llama el lector horario. Con más de 10 min desde el último envío, se busca el post en Zernio con la misma búsqueda
+ * que el reintento (buscarDuplicado: solo GET, el texto enviado —publicacion.texto— y la cuenta; desde que se creó). Si
+ * aparece (y su id no es ya de otra publicación), se guarda y la lectura normal (actualizarPendientes) la marca
+ * publicada o fallida. Si no aparece y han pasado más de 24 h desde el último envío, pasa a «fallida» con
+ * ERROR_DUDOSA_NO_APARECE (reintentable a mano). Las de antes de la 0011 (sin texto guardado) se buscan con la
+ * descripción, pero NUNCA pasan solas a «fallida»: el texto enviado pudo ser otro.
+ * El último envío es `actualizado_en`: lo ponen el envío nuevo, el reintento (justo antes de reenviar) y la anotación de
+ * su error; cualquier otro cambio solo puede retrasar los plazos, nunca adelantarlos.
+ * Si Zernio no responde, no se cambia nada: el fallo queda en Errores (registrarError agrupa el mismo texto y cuenta veces).
+ * Nunca envía nada a Zernio.
+ */
+export async function resolverDudosas(
+  db: Database.Database,
+  ids: { marca_id: string; persona_id: string },
+  opciones: { fetch?: Fetch; simular?: boolean; ahora?: Date } = {},
+): Promise<{ halladas: string[]; fallidas: string[] }> {
+  const simular = opciones.simular ?? simulando();
+  const ahora = (opciones.ahora ?? new Date()).getTime();
+  const halladas: string[] = [];
+  const fallidas: string[] = [];
+  const dudosas = (
+    db
+      .prepare(
+        `SELECT p.id, p.creado_en, p.actualizado_en, p.texto, c.zernio_cuenta_id, v.descripcion
+         FROM publicacion p JOIN cuenta_social c ON c.id = p.cuenta_social_id LEFT JOIN version v ON v.id = p.version_id
+         WHERE p.marca_id = ? AND p.estado = 'pendiente' AND p.zernio_post_id IS NULL AND p.eliminado_en IS NULL
+         ORDER BY p.creado_en, p.id`,
+      )
+      .all(ids.marca_id) as { id: string; creado_en: string; actualizado_en: string; texto: string | null; zernio_cuenta_id: string | null; descripcion: string | null }[]
+  ).filter((d) => d.zernio_cuenta_id && !enVuelo.has(d.id) && ahora - Date.parse(d.actualizado_en) > MINUTOS_ANTES_DE_RESOLVER * MIN);
+  if (!dudosas.length) return { halladas, fallidas };
+  exigirClaveZernio(db, ids.marca_id, simular);
+  const zernio = crearClienteZernio({ clave: () => leerSecreto(db, ids.marca_id, "zernio"), simular, fetch: opciones.fetch });
+  let fallo: string | null = null;
+  for (const d of dudosas) {
+    let hallada: Awaited<ReturnType<typeof zernio.buscarDuplicado>>;
+    try {
+      // El mismo texto que busca el reintento: el enviado; en las de antes de la 0011, la descripción.
+      hallada = await zernio.buscarDuplicado({ cuentaId: d.zernio_cuenta_id!, texto: d.texto ?? d.descripcion ?? "", desde: d.creado_en, descartar: deOtraPublicacion(db, d.id) });
+    } catch (e) {
+      fallo ??= e instanceof Error ? e.message : String(e);
+      continue;
+    }
+    // Mientras se miraba, un reintento a mano ha podido empezar o terminar: solo se toca si sigue igual.
+    if (enVuelo.has(d.id)) continue;
+    const sigue = "id = ? AND estado = 'pendiente' AND zernio_post_id IS NULL AND eliminado_en IS NULL";
+    if (hallada) {
+      const r = db.prepare(`UPDATE publicacion SET zernio_post_id = ?, error_id = NULL, actualizado_en = ? WHERE ${sigue}`).run(hallada._id, ahoraIso(), d.id);
+      if (r.changes) halladas.push(d.id);
+    } else if (d.texto !== null && ahora - Date.parse(d.actualizado_en) > HORAS_PARA_DAR_POR_FALLIDA * 60 * MIN) {
+      const e = registrarError(db, { ...ids, sitio: "publicar.zernio", texto: ERROR_DUDOSA_NO_APARECE });
+      const r = db.prepare(`UPDATE publicacion SET estado = 'fallida', error_id = ?, publicada_en = NULL, actualizado_en = ? WHERE ${sigue}`).run(e.id, ahoraIso(), d.id);
+      if (r.changes) fallidas.push(d.id);
+    }
+  }
+  if (fallo) registrarError(db, { ...ids, sitio: "publicar.resolver_dudosas", texto: `No pude comprobar en Zernio si las publicaciones dudosas llegaron: ${fallo}` });
+  return { halladas, fallidas };
+}
+
+/** FR-028b: cuándo se creó la publicación; un post de Zernio anterior a eso no puede ser ella (H2). */
+function creadoEn(db: Database.Database, id: string): string {
+  return (db.prepare("SELECT creado_en FROM publicacion WHERE id = ?").get(id) as { creado_en: string }).creado_en;
+}
+
+/**
+ * FR-031 otra vez, justo antes de escribir la fila (sin ningún `await` entre medias): desde prepararPublicacion ha podido
+ * haber una espera (la copia con ubicación, o buscar el duplicado en Zernio en un reintento) y otra subida a la misma
+ * cuenta ha podido colarse. Lanza el mismo 409 que la vista previa.
+ */
+function volverAComprobarReglas(db: Database.Database, p: Preparada): void {
+  comprobarReglas(db, {
+    cuenta: { id: p.pedido.cuenta_social_id, usuario: p.usuario },
+    version: p.pedido.version_id ? { id: p.pedido.version_id, huella_dhash: p.huella } : null,
+    tipo: p.pedido.tipo,
+    momento: p.pedido.programada_para ? new Date(p.pedido.programada_para) : new Date(),
+    excluir: p.pedido.reintentar_id,
+  });
+}
+
+/**
+ * Regla 20: copia del vídeo de la versión con la ubicación escrita (motor «limpiar» con `opciones.ubicacion`).
+ * El archivo de la versión no se toca. Si falla: 500 `ubicacion_fallida`, a Logs, y no se envía nada.
+ */
+async function copiaConUbicacion(db: Database.Database, ids: { marca_id: string; persona_id: string }, id: string, p: Preparada): Promise<string> {
+  const u = p.ubicacion!;
+  try {
+    const r = await ejecutarMotor({
+      motor: "limpiar",
+      trabajo_id: id,
+      subcarpeta: "ubicacion",
+      marca_id: ids.marca_id,
+      entradas: { video: p.ruta_absoluta },
+      opciones: { ubicacion: { latitud: u.latitud, longitud: u.longitud } },
+      tiempoMaximoMs: 5 * 60_000,
+    });
+    return r.archivos[0].ruta_absoluta;
+  } catch (e) {
+    const detalle = e instanceof Error ? `${e.message}${"detalle" in e && e.detalle ? ` · ${String(e.detalle)}` : ""}` : String(e);
+    registrarError(db, { ...ids, sitio: "publicar.ubicacion", texto: detalle });
+    throw new ErrorApiLocal("ubicacion_fallida", "No pude escribir la ubicación en el vídeo, así que no se ha enviado nada. Revisa Logs → Errores.", 500, {
+      mensaje_en: "I could not write the location into the video, so nothing was sent. Check Logs → Errors.",
+    });
+  }
+}
+
+export interface PublicacionLista {
+  id: string;
+  estado: string;
+  tipo: string;
+  version_id: string | null;
+  /** C7: el carrusel publicado; null en un Reel. */
+  carrusel_id: string | null;
+  cuenta_social_id: string;
+  zernio_post_id: string | null;
+  publicada_en: string | null;
+  /** R3-11: cuándo detectó Zernio que el Reel ya no está en Instagram (borrado); null si sigue. */
+  retirada_en: string | null;
+  creado_en: string;
+  error: string | null;
+  /** Regla 41: el error en inglés si lo generó la app; null si viene de Zernio (se enseña el original) o no hay error. */
+  error_en: string | null;
+  reintentable: boolean;
+}
+
+export function listarPublicaciones(db: Database.Database, marca_id: string): PublicacionLista[] {
+  const filas = db
+    .prepare(
+      `SELECT p.id, p.estado, p.tipo, p.version_id, p.carrusel_id, p.cuenta_social_id, p.zernio_post_id, p.publicada_en, p.retirada_en, p.creado_en, p.error_id, e.texto AS error
+         FROM publicacion p LEFT JOIN error_app e ON e.id = p.error_id
+        WHERE p.marca_id = ? AND p.eliminado_en IS NULL ORDER BY p.id DESC`,
+    )
+    .all(marca_id) as (Omit<PublicacionLista, "reintentable" | "error_en"> & { error_id: string | null })[];
+  return filas.map(({ error_id, ...f }) => {
+    const zernio = traducirErrorZernio(f.error); // R3-11: el motivo de Zernio, traducido si lo conocemos
+    return {
+    ...f,
+    error: zernio?.es ?? f.error ?? null,
+    error_en: zernio?.en ?? errorEnDePublicacion(f.error ?? null),
+    reintentable: reintentable({ ...f, error_id }) && !enVuelo.has(f.id) && !zernio?.definitivo,
+    };
+  });
+}
+
+/**
+ * Regla 41: el error de una publicación en inglés, sin tocar la base. Se deriva del texto guardado en `error_app`, que
+ * la app escribe siempre igual; solo se traducen los que genera la app. Los que vienen de Zernio (su motivo, sus códigos)
+ * devuelven null y la interfaz enseña el original.
+ */
+export function errorEnDePublicacion(error: string | null): string | null {
+  if (!error) return null;
+  if (error === ERROR_CIERRE_PUBLICANDO) return "The app closed while a post was being sent: I don't know whether Zernio received it.";
+  if (error === ERROR_DUDOSA_NO_APARECE) return "This post does not appear in Zernio 24 hours after sending it. Check Instagram: if it is not there, publish it again; if it is, do not publish it twice.";
+  const dup = /^duplicado \(409\): Zernio dice que ya tenía este contenido en @(\S+), pero no encontré su publicación(?: \(([\s\S]*)\))?\.$/.exec(error);
+  if (dup) return `duplicate (409): Zernio says it already had this content on @${dup[1]}, but I could not find its post${dup[2] ? ` (${dup[2]})` : ""}.`;
+  return null;
+}
+
+/**
+ * R3-11, hallazgo 4: Zernio no deja despublicar en Instagram. Tras borrar el Reel a mano en Instagram, la persona lo
+ * marca aquí: se pone `retirada_en` (como cuando lo detecta Zernio, que tarda horas) y la lectura deja de pedir sus
+ * métricas. Si ya constaba como borrada, se deja la hora que había. Devuelve null si no existe en esta marca.
+ */
+export function marcarBorrada(db: Database.Database, marca_id: string, id: string): PublicacionLista | null {
+  const p = db.prepare("SELECT estado FROM publicacion WHERE id = ? AND marca_id = ? AND eliminado_en IS NULL").get(id, marca_id) as { estado: string } | undefined;
+  if (!p) return null;
+  if (p.estado !== "publicada") {
+    throw new ErrorApiLocal("no_publicada", "Solo se pueden marcar como borradas las publicaciones publicadas.", 409, {
+      mensaje_en: "Only published posts can be marked as deleted.",
+    });
+  }
+  const t = ahoraIso();
+  db.prepare("UPDATE publicacion SET retirada_en = ?, actualizado_en = ? WHERE id = ? AND retirada_en IS NULL").run(t, t, id);
+  return listarPublicaciones(db, marca_id).find((f) => f.id === id) ?? null;
+}

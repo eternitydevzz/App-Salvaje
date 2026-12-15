@@ -1,0 +1,12 @@
+{
+  "_origen": "Recortada del ejemplo de GET /v3/videos/{video_id} y /v3/models/videos/{video_id} en developers.heygen.com (consultado el 8 dic 2026). NO es una respuesta real.",
+  "status": 200,
+  "cuerpo": {
+    "data": {
+      "video_id": "video_simulado_123",
+      "status": "completed",
+      "video_url": "https://resource2.heygen.ai/videos/ejemplo/VIDEO.mp4",
+      "duration": 12.6
+    }
+  }
+}

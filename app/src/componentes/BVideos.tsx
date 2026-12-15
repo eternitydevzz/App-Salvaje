@@ -1,0 +1,409 @@
+"use client";
+// Pantalla Vídeos y clips: brutos (subir, transcribir, recortar), clips con puntuación y, de la competencia, extraer estructura y escribir guion.
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Camera, ChevronDown, ChevronUp, Clapperboard, File, FileAudio, FileText, FileVideo, Folder, Layers, Link2, PenLine, Radar, Scissors, Upload, X } from "lucide-react";
+import { llamar } from "@/lib/llamar";
+import { seguirTrabajo, type TrabajoVisto } from "@/lib/seguir-trabajo";
+import { cuerpoSubirBruto, cuerpoRecortar, resumenSubida, claveMotivoSaltado, type TipoSubida, type Saltado, minutosSegundos, errorDeResultado, brutoDeVideo, reelTranscrito, tituloBruto, conAyudaDescarga, transcribirVideoCompetencia, pideAceptarGrande, conAceptarGrande, gbDeMensaje, lugarDelFallo, type AccionCompetencia, conGuion, escucharSubirBruto, type GuionDeSubida } from "@/lib/pantallas-b";
+import { Pantalla } from "./Pantalla";
+import { AvisoFallo } from "./Estados";
+import { SeguirTrabajo } from "./SeguirTrabajo";
+import { PTeleprompter } from "./PTeleprompter";
+import { PRehacerGuion, type GuionVisto } from "./PRehacerGuion";
+import { PBiblioteca, EsqueletoFilas, PasosEstructura, TextoGuion, irASubirBruto } from "./PBiblioteca";
+import { BotonReintentar, useFalloRed } from "./Conexion";
+import { useCarga } from "./useCarga";
+import { useIdioma } from "./Idioma";
+
+/** F3 · Fila de una lista dentro de una tarjeta (separadas por una línea, como las filas de tabla de la maqueta). */
+const FILA = "border-t border-[var(--borde)] py-3.5 first:border-t-0 first:pt-0 last:pb-0";
+
+/** F3 · Pestaña de la pieza «pestanas» hecha con un radio (`.pestanas` solo da estilo a <button>): el radio sigue
+ *  siendo el control (flechas del teclado, lector de pantalla) y el foco se ve en la pestaña. */
+const PESTANA =
+  "relative inline-flex cursor-pointer items-center gap-1.5 rounded-[9px] px-[13px] py-[7px] text-[13px] font-semibold text-[var(--texto-2)] transition-all has-[:checked]:bg-[var(--solido)] has-[:checked]:text-[var(--texto)] has-[:checked]:shadow-[0_1px_3px_rgb(15_26_51/.12)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--primario)]";
+const ICONO_TIPO = { archivo: File, carpeta: Folder, enlace: Link2 } as const;
+
+interface Bruto { id: string; origen: "archivo" | "youtube" | "url" | "grabacion"; url: string | null; nombre: string | null; creado_en: string; ruta?: string | null; duracion_s: number | null; transcripcion_ruta: string | null; guion_id?: string | null; guion_tema?: string | null }
+interface Clip { id: string; inicio_s: number; fin_s: number; puntuacion: number | null }
+interface VideoComp { id: string; url: string; vistas: number | null; duracion_s: number | null; transcripcion?: string | null }
+interface Estructura { id: string; nombre: string; pasos: { tipo: string; resumen: string }[] }
+interface Seguido { id: string; etiqueta: "b.vid.descarga" | "b.vid.transcripcion" | "b.vid.recorte"; bruto?: string; url?: string }
+
+function useTextoError() {
+  const { t } = useIdioma();
+  return (e: { codigo: string; mensaje: string }) => (e.codigo === "error_red" ? t("app.error_red") : e.mensaje);
+}
+
+function Clips({ brutoId }: { brutoId: string }) {
+  const { t } = useIdioma();
+  const { carga, recargar } = useCarga<{ clips: Clip[] }>(`/api/brutos/${brutoId}/clips`);
+  if (carga.cargando) return <EsqueletoFilas filas={2} />;
+  if (carga.fallo) return <AvisoFallo tipo={carga.fallo} reintentar={recargar} />;
+  if (carga.datos.clips.length === 0) return <p className="sub">{t("b.vid.vacio_clips")}</p>;
+  return (
+    <ul className="flex flex-col gap-2">
+      {carga.datos.clips.map((c) => (
+        <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--borde)] bg-[var(--solido)] px-3 py-2">
+          <Scissors className="i14 text-[var(--texto-3)]" />
+          <span className="font-semibold tabular-nums">{minutosSegundos(c.inicio_s)}–{minutosSegundos(c.fin_s)}</span>
+          <span className={`chip ${c.puntuacion === null ? "gris" : "ok"}`}>{c.puntuacion === null ? t("b.vid.sin_puntuacion") : t("b.vid.puntuacion", { n: Math.round(c.puntuacion * 100) / 100 })}</span>
+          <Link className="btn btn-borde btn-peq ml-auto" href={`/versiones?clip=${encodeURIComponent(c.id)}`}><Clapperboard className="i14" />{t("b.vid.hacer_versiones")}</Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FilaBruto({ b, alPedir, claveClips }: { b: Bruto; alPedir: (tipo: "transcribir" | "recortar", id: string, cuerpo?: { max_clips?: number }) => void; claveClips: number }) {
+  const { t, idioma } = useIdioma();
+  const titulo = tituloBruto(b, idioma);
+  const [verClips, setVerClips] = useState(false);
+  /** N4 · SC-003: «Cuántos clips» opcional (vacío = según la duración). */
+  const [cuantos, setCuantos] = useState("");
+  const cuerpoCuantos = cuerpoRecortar(cuantos);
+  const transcrito = b.transcripcion_ruta !== null;
+  return (
+    <li className={FILA}>
+      <div className="flex items-start gap-3">
+        <span aria-hidden="true" className="grid size-[38px] flex-none place-items-center rounded-xl bg-[var(--primario-suave)] text-[var(--primario)] [.dark_&]:text-[#a9c1ff]"><FileVideo /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="chip gris">{t(`b.vid.origen_${b.origen}`)}</span>
+            <span className={`chip ${transcrito ? "ok" : "aviso"}`}>{transcrito ? t("b.vid.transcrito") : t("b.vid.sin_transcribir")}</span>
+            <span className="sub">{t("b.vid.duracion", { d: minutosSegundos(b.duracion_s) })}</span>
+          </div>
+          {b.guion_tema && <p className="sub mt-1 flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]"><FileText className="i14 flex-none" aria-hidden="true" />{t("fr016.del_guion", { tema: b.guion_tema })}</p>}
+          <p className="mt-1 font-medium [overflow-wrap:anywhere]">{"texto" in titulo ? titulo.texto : t("b.vid.subido_el", { fecha: titulo.subido })}</p>
+        </div>
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <button className="btn btn-borde btn-peq" onClick={() => alPedir("transcribir", b.id)}><FileAudio className="i14" />{t("b.vid.transcribir")}</button>
+        <button className="btn btn-borde btn-peq" disabled={!transcrito || !cuerpoCuantos} aria-describedby={transcrito ? undefined : `ayuda-${b.id}`} onClick={() => cuerpoCuantos && alPedir("recortar", b.id, cuerpoCuantos)}><Scissors className="i14" />{t("b.vid.recortar")}</button>
+        <button className="btn btn-borde btn-peq" aria-expanded={verClips} onClick={() => setVerClips(!verClips)}>{verClips ? <ChevronUp className="i14" /> : <ChevronDown className="i14" />}{verClips ? t("b.vid.ocultar_clips") : t("b.vid.ver_clips")}</button>
+      </div>
+      {!transcrito && <p id={`ayuda-${b.id}`} className="sub mt-1">{t("b.vid.recortar_ayuda")}</p>}
+      {transcrito && (
+        <div className="mt-2">
+          <label className="et !mt-0" htmlFor={`cuantos-${b.id}`}>{t("n4.cuantos")}</label>
+          <input id={`cuantos-${b.id}`} className="!w-28" inputMode="numeric" pattern="[0-9]*" maxLength={2} autoComplete="off" value={cuantos} onChange={(e) => setCuantos(e.target.value)} aria-invalid={!cuerpoCuantos} aria-describedby={`cuantos-ayuda-${b.id}`} />
+          <p id={`cuantos-ayuda-${b.id}`} className="sub mt-1">{t("n4.cuantos_ayuda")}</p>
+          {!cuerpoCuantos && <p role="alert" className="aviso-caja mt-2">{t("n4.cuantos_invalido")}</p>}
+        </div>
+      )}
+      {verClips && (
+        <div className="mt-3">
+          <h3 className="titulo-seccion mb-2">{t("b.vid.clips")}</h3>
+          <Clips key={claveClips} brutoId={b.id} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function FilaCompetencia({ v, bruto, alTranscribir }: { v: VideoComp; bruto: { id: string; transcrito: boolean } | null; alTranscribir: () => void }) {
+  const { t, idioma } = useIdioma();
+  const textoError = useTextoError();
+  const [ocupado, setOcupado] = useState<AccionCompetencia | null>(null);
+  const [fallo, setFallo] = useState<{ que: AccionCompetencia; texto: string } | null>(null);
+  const falloRed = useFalloRed();
+  const [reintento, setReintento] = useState<AccionCompetencia | null>(null);
+  const [paso, setPaso] = useState<"descarga" | "transcripcion">("descarga");
+  const [estructura, setEstructura] = useState<Estructura | null>(null);
+  const [tema, setTema] = useState("");
+  const [guion, setGuion] = useState<GuionVisto | null>(null);
+  const [teleprompter, setTeleprompter] = useState(false);
+  const transcrito = reelTranscrito(v, bruto);
+  /** FR-016: «Subir el bruto» lleva el guion que se está viendo. */
+  const subirBruto = () => guion && irASubirBruto({ id: guion.id, tema: guion.tema ?? tema.trim() });
+  useEffect(() => { if (estructura || guion) window.dispatchEvent(new Event("mclips:biblioteca")); }, [estructura, guion]); // N10: la Biblioteca se vuelve a leer
+
+  async function extraer() {
+    setFallo(null);
+    setReintento(null);
+    setOcupado("estructura");
+    const r = await llamar<{ estructura: Estructura }>("/api/estructuras", { metodo: "POST", cuerpo: { video_competencia_id: v.id } });
+    setOcupado(null);
+    if (r.error) return fallar(r.error, "estructura");
+    setEstructura(r.datos.estructura);
+    setGuion(null);
+  }
+  /** FR-013: baja el reel por su enlace (si hace falta) y lo transcribe; el gancho de pipeline.ts copia la transcripción al vídeo. */
+  async function transcribir() {
+    setFallo(null);
+    setReintento(null);
+    setOcupado("transcribir");
+    let ultimoPaso: "descarga" | "transcripcion" | null = null;
+    const r = await transcribirVideoCompetencia(v.url, bruto?.id ?? null, {
+      llamar,
+      seguir: (id) => seguirTrabajo(id, { leer: (i) => llamar<TrabajoVisto>(`/api/trabajos/${encodeURIComponent(i)}`) }),
+      alPaso: (p) => { ultimoPaso = p; setPaso(p); },
+      idioma,
+    });
+    setOcupado(null);
+    alTranscribir();
+    if (!r.ok) return fallar(r.error, "transcribir", ultimoPaso === "descarga");
+  }
+  /** Regla 22: sin red, el fallo ofrece Reintentar (una vez, al pulsarlo). N4: si falló la descarga, dice que se puede subir a mano. */
+  function fallar(e: { codigo: string; mensaje: string }, que: AccionCompetencia, enDescarga = false) {
+    const f = falloRed(e, textoError(e) || t("cont5.transcribir_fallo"));
+    setFallo({ que, texto: enDescarga && !f.sinRed ? conAyudaDescarga(f.texto, t("n4.descarga_ayuda")) : f.texto });
+    setReintento(f.sinRed ? que : null);
+  }
+  async function escribir(ev?: React.FormEvent) {
+    ev?.preventDefault();
+    if (!estructura) return;
+    setFallo(null);
+    setReintento(null);
+    setOcupado("guion");
+    const r = await llamar<{ guion: GuionVisto }>("/api/guiones", { metodo: "POST", cuerpo: { estructura_id: estructura.id, tema: tema.trim() } });
+    setOcupado(null);
+    if (r.error) return fallar(r.error, "guion");
+    setGuion(r.datos.guion);
+  }
+
+  const cajaFallo = fallo && (
+    <div role="alert" className="aviso-caja mt-2 flex flex-wrap items-center gap-3">
+      <span className="flex-1">{fallo.texto}</span>
+      {reintento && <BotonReintentar alPulsar={() => void (reintento === "estructura" ? extraer() : reintento === "transcribir" ? transcribir() : escribir())} desactivado={ocupado !== null} />}
+    </div>
+  );
+
+  return (
+    <li className={FILA}>
+      <div className="flex items-center gap-2.5">
+        <span className="red ig" aria-hidden="true">IG</span>
+        <a className="min-w-0 font-medium text-[var(--primario)] underline underline-offset-2 [overflow-wrap:anywhere] [.dark_&]:text-[#a9c1ff]" href={v.url} target="_blank" rel="noopener noreferrer">{v.url}</a>
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <span className={`chip ${transcrito ? "ok" : "aviso"}`}>{transcrito ? t("b.vid.transcrito") : t("b.vid.sin_transcribir")}</span>
+        <button className="btn btn-borde btn-peq" disabled={ocupado !== null} onClick={() => void transcribir()}>
+          <FileAudio className="i14" />
+          {ocupado === "transcribir" ? t(paso === "descarga" ? "cont5.descargando" : "cont5.transcribiendo") : transcrito ? t("cont5.retranscribir") : t("b.vid.transcribir")}
+        </button>
+        <button className="btn btn-borde btn-peq" disabled={ocupado !== null || !transcrito} aria-describedby={transcrito ? undefined : `ayuda-ext-${v.id}`} onClick={() => void extraer()}><Layers className="i14" />{ocupado === "estructura" ? t("b.vid.extrayendo") : t("b.vid.extraer")}</button>
+      </div>
+      {!transcrito && ocupado !== "transcribir" && <p id={`ayuda-ext-${v.id}`} className="sub mt-1">{t("b.vid.extraer_ayuda")}</p>}
+      {ocupado === "transcribir" && <p role="status" className="sub mt-1">{t("cont5.transcribir_espera")}</p>}
+      {fallo && lugarDelFallo(fallo.que) === "acciones" && cajaFallo}
+      {estructura && (
+        <div className="mt-3 rounded-2xl border border-[var(--borde)] bg-[var(--panel-2)] p-4">
+          <p className="text-[15px] font-semibold [overflow-wrap:anywhere]">{t("b.vid.estructura", { nombre: estructura.nombre })}</p>
+          <div className="mt-3"><PasosEstructura pasos={estructura.pasos} /></div>
+          <form onSubmit={escribir} className="mt-4 flex flex-wrap items-end gap-3">
+            <div className="min-w-0 flex-1 basis-56">
+              <label className="et !mt-0" htmlFor={`tema-${v.id}`}>{t("b.vid.tema")}</label>
+              <input id={`tema-${v.id}`} value={tema} onChange={(e) => setTema(e.target.value)} />
+            </div>
+            <button className="btn btn-primario" disabled={ocupado !== null || !tema.trim()}><PenLine />{ocupado === "guion" ? t("b.vid.escribiendo") : t("b.vid.escribir")}</button>
+          </form>
+          {fallo && lugarDelFallo(fallo.que) === "guion" && cajaFallo}
+          {guion && (
+            <div className="mt-4">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <h3 className="titulo-seccion">{t("b.vid.guion")}</h3>
+                <span className="chip gris">{t("p.reh_version", { n: guion.version })}</span>
+              </div>
+              <TextoGuion texto={guion.texto} />
+              <PRehacerGuion guion={guion} alRehacer={setGuion} />
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button className="btn btn-primario" onClick={() => setTeleprompter(true)}><Camera />{t("p.tel_abrir")}</button>
+                <button className="btn btn-borde" onClick={subirBruto} aria-describedby={`subir-ayuda-${v.id}`}><Upload />{t("p.tel_subir_bruto")}</button>
+              </div>
+              <p id={`subir-ayuda-${v.id}`} className="sub mt-1">{t("p.tel_subir_ayuda")}</p>
+              {teleprompter && <PTeleprompter texto={guion.texto} alCerrar={() => setTeleprompter(false)} alSubirBruto={() => { setTeleprompter(false); setTimeout(subirBruto, 0); }} />}
+            </div>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+export function BVideos() {
+  const { t, idioma } = useIdioma();
+  const textoError = useTextoError();
+  const brutos = useCarga<{ brutos: Bruto[] }>("/api/brutos");
+  const competencia = useCarga<{ videos: VideoComp[] }>("/api/videos-competencia");
+  const [ruta, setRuta] = useState("");
+  /** N4 · FR-018: archivo, carpeta o enlace. */
+  const [tipoSubida, setTipoSubida] = useState<TipoSubida>("archivo");
+  const [resumen, setResumen] = useState<{ subidos: number; saltados: Saltado[] } | null>(null);
+  const [subiendo, setSubiendo] = useState(false);
+  const [fallo, setFallo] = useState<string | null>(null);
+  const [seguidos, setSeguidos] = useState<Seguido[]>([]);
+  const [fallidos, setFallidos] = useState<Record<string, string>>({});
+  const [claveClips, setClaveClips] = useState(0);
+  /** FR-046: archivo o enlace de más de 5 GB pendiente de confirmar (se reenvía con aceptar_grande; H36 para enlaces). */
+  const [grande, setGrande] = useState<{ cuerpo: { archivo: string } | { url: string }; gb: string | null } | null>(null);
+  /** FR-016: el guion del que sale lo que se va a subir (lo pone «Subir el bruto» del guion o del teleprompter). */
+  const [guionSubida, setGuionSubida] = useState<GuionDeSubida | null>(null);
+  useEffect(() => escucharSubirBruto(window, setGuionSubida), []);
+
+  const alTerminar = (s: Seguido) => (fin: TrabajoVisto) => {
+    if (fin.estado === "fallido") {
+      const texto = errorDeResultado(fin.resultado, idioma) ?? "";
+      setFallidos((f) => ({ ...f, [s.id]: s.etiqueta === "b.vid.descarga" ? conAyudaDescarga(texto, t("n4.descarga_ayuda")) : texto }));
+      // H36 (FR-046, regla 45): el enlace de más de 5 GB falla en su trabajo, no al pedirlo: misma confirmación que un archivo.
+      const r = fin.resultado as { error?: unknown; codigo?: unknown } | null;
+      if (s.url && r?.codigo === "archivo_grande") setGrande({ cuerpo: { url: s.url }, gb: typeof r.error === "string" ? gbDeMensaje(r.error) : null });
+    }
+    brutos.recargar();
+    setClaveClips((n) => n + 1);
+  };
+
+  /** `aceptado`: el archivo o enlace de más de 5 GB que se confirmó; se reenvía tal cual con aceptar_grande. */
+  async function subir(ev?: React.FormEvent, aceptado?: { archivo: string } | { url: string }) {
+    ev?.preventDefault();
+    const aceptarGrande = !!aceptado;
+    const base = aceptado ?? cuerpoSubirBruto(ruta, tipoSubida);
+    if (!base) return;
+    const cuerpo = conGuion(aceptado ? conAceptarGrande(aceptado) : base, guionSubida);
+    setFallo(null);
+    setGrande(null);
+    setResumen(null);
+    setSubiendo(true);
+    const r = await llamar<{ trabajo_id?: string; bruto?: unknown; brutos?: unknown[]; saltados?: Saltado[] }>("/api/brutos", { metodo: "POST", cuerpo });
+    setSubiendo(false);
+    if (r.error && !aceptarGrande && "archivo" in base && pideAceptarGrande(r.error, r.estado)) return setGrande({ cuerpo: base, gb: gbDeMensaje(r.error.mensaje) });
+    if (r.error) return setFallo(textoError(r.error));
+    setRuta("");
+    setGuionSubida(null);
+    if ("carpeta" in base) setResumen(resumenSubida(r.datos));
+    if (r.datos.trabajo_id) setSeguidos((s) => [{ id: r.datos.trabajo_id!, etiqueta: "b.vid.descarga", ...("url" in base && !aceptarGrande ? { url: base.url } : {}) }, ...s]);
+    brutos.recargar();
+  }
+
+  async function pedir(tipo: "transcribir" | "recortar", id: string, cuerpoRecorte: { max_clips?: number } = {}) {
+    setFallo(null);
+    const r =
+      tipo === "transcribir"
+        ? await llamar<{ trabajo_id: string }>("/api/transcripciones", { metodo: "POST", cuerpo: { video: id } })
+        : await llamar<{ trabajo_id: string }>(`/api/brutos/${id}/recortar`, { metodo: "POST", cuerpo: cuerpoRecorte });
+    if (r.error) return setFallo(textoError(r.error));
+    setSeguidos((s) => [{ id: r.datos.trabajo_id, etiqueta: tipo === "transcribir" ? "b.vid.transcripcion" : "b.vid.recorte", bruto: id }, ...s]);
+  }
+
+  const hayTrabajo = seguidos.length > 0;
+  return (
+    <Pantalla titulo="b.titulo_videos">
+      <p className="sub">{t("b.vid.sub")}</p>
+      {fallo && <p role="alert" className="aviso-caja">{fallo}</p>}
+
+      <div className="vidrio tarjeta">
+        <h2 className="titulo-seccion">{t("b.vid.subir")}</h2>
+        <form onSubmit={subir} className="mt-3 flex flex-wrap items-end gap-3">
+          <fieldset className="w-full min-w-0">
+            <legend className="mb-1.5 text-[12px] font-semibold text-[var(--texto-2)]">{t("n4.tipo")}</legend>
+            <div className="pestanas flex-wrap">
+              {(["archivo", "carpeta", "enlace"] as const).map((tipo) => {
+                const Icono = ICONO_TIPO[tipo];
+                return (
+                  <label key={tipo} className={PESTANA}>
+                    <input type="radio" name="vid-tipo" className="sr-only" value={tipo} checked={tipoSubida === tipo} onChange={() => { setTipoSubida(tipo); setGrande(null); setResumen(null); }} />
+                    <Icono className="i14" />
+                    {t(`n4.tipo_${tipo}`)}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+          <div className="min-w-0 flex-1 basis-56">
+            <label className="et !mt-0" htmlFor="vid-ruta">{t(tipoSubida === "carpeta" ? "n4.ruta_carpeta" : tipoSubida === "enlace" ? "n4.ruta_enlace" : "b.vid.ruta")}</label>
+            <input id="vid-ruta" value={ruta} onChange={(e) => { setRuta(e.target.value); setGrande(null); }} autoComplete="off" aria-describedby="vid-ayuda" />
+          </div>
+          <button className="btn btn-primario" disabled={subiendo || !cuerpoSubirBruto(ruta, tipoSubida)}><Upload />{subiendo ? t("b.vid.subiendo") : t("b.vid.subir_boton")}</button>
+          {guionSubida && (
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+              <span id="vid-guion" className="chip min-w-0 !whitespace-normal [overflow-wrap:anywhere]"><FileText className="i14 flex-none" aria-hidden="true" />{t("fr016.grabacion_guion", { tema: guionSubida.tema })}</span>
+              <button type="button" className="btn btn-borde btn-peq" aria-describedby="vid-guion" onClick={() => { setGuionSubida(null); document.getElementById("vid-ruta")?.focus(); }}><X className="i14" />{t("fr016.quitar_guion")}</button>
+            </div>
+          )}
+          <p id="vid-ayuda" className="sub w-full">{t(tipoSubida === "carpeta" ? "n4.ayuda_carpeta" : tipoSubida === "enlace" ? "n4.ayuda_enlace" : "b.vid.ruta_ayuda")}</p>
+        </form>
+        {resumen && (
+          <div role="status" className="aviso-caja info mt-4 flex flex-col gap-1">
+            <p className="font-semibold">{resumen.subidos === 1 ? t("n4.subidos_uno") : t("n4.subidos", { n: resumen.subidos })}</p>
+            {resumen.saltados.length > 0 && (
+              <>
+                <p className="font-normal">{t("n4.saltados", { n: resumen.saltados.length })}</p>
+                <ul className="list-disc pl-5 font-normal">
+                  {resumen.saltados.map((s) => {
+                    const clave = claveMotivoSaltado(s.motivo);
+                    return <li key={s.nombre} className="[overflow-wrap:anywhere]">{s.nombre}: {clave ? t(clave) : s.motivo}</li>;
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+        {grande && (
+          <div role="alertdialog" aria-labelledby="grande-titulo" aria-describedby="grande-texto" className="aviso-caja info mt-4 flex flex-col gap-2">
+            <p id="grande-titulo" className="font-semibold">{grande.gb ? t("cont5.grande_titulo", { gb: grande.gb }) : t("cont5.grande_titulo_sin")}</p>
+            <p id="grande-texto" className="font-normal [overflow-wrap:anywhere]">{t("cont5.grande_texto", { archivo: "url" in grande.cuerpo ? grande.cuerpo.url : (grande.cuerpo.archivo.split("/").pop() ?? "") })}</p>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn btn-primario" disabled={subiendo} onClick={() => void subir(undefined, grande.cuerpo)}>{subiendo ? t("b.vid.subiendo") : t("cont5.grande_subir")}</button>
+              <button className="btn btn-borde" disabled={subiendo} onClick={() => setGrande(null)}>{t("cont5.grande_cancelar")}</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {hayTrabajo && (
+        <div className="vidrio tarjeta">
+          <h2 className="titulo-seccion">{t("b.vid.trabajos")}</h2>
+          <ul className="mt-3 flex flex-col gap-2">
+            {seguidos.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{t(s.etiqueta)}</span>
+                <SeguirTrabajo id={s.id} alTerminar={alTerminar(s)} />
+                {fallidos[s.id] && <span role="alert" className="aviso-caja w-full">{fallidos[s.id]}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="vidrio tarjeta">
+        <h2 className="titulo-seccion">{t("b.vid.brutos")}</h2>
+        <div className="mt-3">
+          {brutos.carga.cargando ? (
+            <EsqueletoFilas filas={2} />
+          ) : brutos.carga.fallo ? (
+            <AvisoFallo tipo={brutos.carga.fallo} reintentar={brutos.recargar} />
+          ) : brutos.carga.datos.brutos.length === 0 ? (
+            <div className="vacio"><FileVideo className="mx-auto mb-2" /><p>{t("b.vid.vacio_brutos")}</p></div>
+          ) : (
+            <ul className="flex flex-col">
+              {brutos.carga.datos.brutos.map((b) => (
+                <FilaBruto key={b.id} b={b} alPedir={(tipo, id, cuerpo) => void pedir(tipo, id, cuerpo)} claveClips={claveClips} />
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <div className="vidrio tarjeta">
+        <h2 className="titulo-seccion">{t("b.vid.comp")}</h2>
+        <p className="sub mt-1">{t("b.vid.comp_sub")}</p>
+        <div className="mt-3">
+          {competencia.carga.cargando ? (
+            <EsqueletoFilas filas={2} />
+          ) : competencia.carga.fallo ? (
+            <AvisoFallo tipo={competencia.carga.fallo} reintentar={competencia.recargar} />
+          ) : competencia.carga.datos.videos.length === 0 ? (
+            <div className="vacio"><Radar className="mx-auto mb-2" /><p>{t("b.vid.vacio_comp")}</p></div>
+          ) : (
+            <ul className="flex flex-col">
+              {competencia.carga.datos.videos.map((v) => (
+                <FilaCompetencia key={v.id} v={v} bruto={brutos.carga.cargando || brutos.carga.fallo ? null : brutoDeVideo(brutos.carga.datos.brutos, v.url)} alTranscribir={() => { brutos.refrescar(); competencia.refrescar(); }} />
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+      <PBiblioteca />
+    </Pantalla>
+  );
+}

@@ -1,0 +1,11 @@
+{
+  "_origen": "Recortada del ejemplo de respuesta de GET /v1/user/subscription en elevenlabs.io/docs/api-reference/user/subscription/get (consultado el 8 dic 2026). NO es una respuesta real.",
+  "status": 200,
+  "cuerpo": {
+    "tier": "starter",
+    "character_count": 1000,
+    "character_limit": 10000,
+    "status": "active",
+    "next_character_count_reset_unix": 1738356858
+  }
+}

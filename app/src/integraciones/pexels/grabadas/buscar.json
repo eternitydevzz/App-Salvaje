@@ -1,0 +1,38 @@
+{
+  "_origen": "Forma tomada de la documentación de Pexels (pexels.com/api/documentation, «Search for Videos», 14 dic 2026). Ids, enlaces y autores inventados: no viene de una llamada real (aún no hay clave).",
+  "status": 200,
+  "cuerpo": {
+    "page": 1,
+    "per_page": 3,
+    "total_results": 3,
+    "url": "https://www.pexels.com/search/videos/city%20night/",
+    "videos": [
+      {
+        "id": 1000001, "width": 2160, "height": 3840, "duration": 12, "url": "https://www.pexels.com/video/ciudad-de-noche-1000001/",
+        "image": "https://images.pexels.com/videos/1000001/pictures/preview-0.jpg",
+        "user": { "id": 1, "name": "Autor de prueba", "url": "https://www.pexels.com/@autor-de-prueba" },
+        "video_files": [
+          { "id": 1, "quality": "uhd", "file_type": "video/mp4", "width": 2160, "height": 3840, "fps": 30, "link": "https://videos.pexels.com/video-files/1000001/uhd.mp4" },
+          { "id": 2, "quality": "hd", "file_type": "video/mp4", "width": 1080, "height": 1920, "fps": 30, "link": "https://videos.pexels.com/video-files/1000001/hd.mp4" },
+          { "id": 3, "quality": "sd", "file_type": "video/mp4", "width": 540, "height": 960, "fps": 30, "link": "https://videos.pexels.com/video-files/1000001/sd.mp4" }
+        ]
+      },
+      {
+        "id": 1000002, "width": 1920, "height": 1080, "duration": 20, "url": "https://www.pexels.com/video/coche-1000002/",
+        "image": "https://images.pexels.com/videos/1000002/pictures/preview-0.jpg",
+        "user": { "id": 2, "name": "Otro autor", "url": "https://www.pexels.com/@otro-autor" },
+        "video_files": [
+          { "id": 4, "quality": "hd", "file_type": "video/mp4", "width": 1920, "height": 1080, "fps": 25, "link": "https://videos.pexels.com/video-files/1000002/hd.mp4" }
+        ]
+      },
+      {
+        "id": 1000003, "width": 1080, "height": 1920, "duration": 2, "url": "https://www.pexels.com/video/corto-1000003/",
+        "image": "https://images.pexels.com/videos/1000003/pictures/preview-0.jpg",
+        "user": { "id": 3, "name": "Tercero", "url": "https://www.pexels.com/@tercero" },
+        "video_files": [
+          { "id": 5, "quality": "hd", "file_type": "video/mp4", "width": 1080, "height": 1920, "fps": 30, "link": "https://videos.pexels.com/video-files/1000003/hd.mp4" }
+        ]
+      }
+    ]
+  }
+}

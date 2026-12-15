@@ -1,0 +1,9 @@
+{
+  "_origen": "Construida a partir de la documentación de Zernio (docs_search, 8 dic 2026). NO es una respuesta real. Ejemplo de la guía de subida de media (POST /v1/media/presign).",
+  "status": 200,
+  "cuerpo": {
+    "uploadUrl": "https://almacen.ejemplo.invalid/subida/1234567890_abc123_clip.mp4?firma=simulada",
+    "publicUrl": "https://media.zernio.com/temp/1234567890_abc123_clip.mp4",
+    "expiresIn": 3600
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "_nota": "Plantilla. Tiempos = segundos del video ORIGINAL (los que imprime `reelkit words`). Ver skill/reel-maestria/references/spec.md",
+  "brand": { "accent": "#1F7AF5", "good": "#16A34A", "bad": "#E5322D", "ink": "#111111" },
+  "footage": "assets/talk_tight.mp4",
+  "segments": "segments.json",
+  "transcript": "transcript.json",
+
+  "captions": {
+    "max_words": 3,
+    "fix": { "PalabraMalTranscrita": "PalabraCorrecta" },
+    "highlight": ["gratis", "PRODUCTO"],
+    "green": ["gratis"],
+    "join_next": [],
+    "no_break_after": ["comenta"],
+    "break_before": []
+  },
+
+  "teaser": { "html": "Comenta <b>PALABRA</b> ↓", "from": 8.0 },
+  "presenter": { "face": [540, 560] },
+
+  "scenes": [
+    { "id": "hook", "start": 0, "end": 4.5, "layers": [
+      { "type": "invoice", "kicker": "Factura · Mes", "title": "DEJA DE PAGAR ESTO", "title_after": "AHORA: $0",
+        "rows": [["Concepto 1", "$100.00"], ["Concepto 2", "$80.00"], ["Concepto 3", "$40.00"]],
+        "total": 220.0, "count_end": 1.8, "reveal": 3.8, "new_value": "$0" }
+    ]},
+    { "id": "site", "start": 4.5, "end": 8.0, "layers": [
+      { "type": "window", "full": true, "img": "producto", "url": "producto.com", "header": "PRODUCTO · <span class=\"k g\">GRATIS</span>",
+        "header_pop": 6.0, "steps": [[4.6, [300, 100, 900, 250]], [6.0, [300, 900, 1500, 1300]]], "cursor": "auto" }
+    ]}
+  ],
+
+  "cta": { "t": 25.0, "keyword": "PALABRA", "label": "Comenta:", "box_at": 25.4, "type_at": 26.0, "dm_at": 26.6,
+           "dm_text": "y te mando el link por DM" },
+  "audio": { "sfx_gain": 0.7 },
+  "music": { "src": "assets/music.mp3", "media_start": 0, "intro": 0.34, "bed": 0.17 }
+}

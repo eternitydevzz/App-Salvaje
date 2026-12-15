@@ -1,0 +1,18 @@
+OpenAI Codex v0.158.0 (research preview)
+--------
+workdir: /ruta/de/trabajo
+model: gpt-5.6-terra
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: medium
+session id: 0199a000-0000-7000-8000-000000000008
+--------
+user
+Crea un carrusel de Instagram vertical 4:5 (1080 x 1350) con la marca de las fotos. (prompt abreviado en esta prueba sintética)
+INSTRUCCIÓN TÉCNICA: crea el carrusel completo, los slides en orden, en esta misma respuesta. No ejecutes comandos ni añadas texto con código. Si rehaces alguna imagen, al terminar responde solo con FINAL: y los números de las imágenes buenas, en orden.
+
+codex
+Listo: los 8 slides del carrusel, en orden.
+tokens used
+23,512

@@ -1,0 +1,10 @@
+# Paquetes de Python que importan los motores (motores/**). Los instala mac/instalar.sh en .venv/ (raíz del proyecto):
+#   .venv/bin/python3 -m pip install -r motores/requirements.txt
+# Rangos compatibles (~= mayor.menor: esa versión o una posterior de la misma mayor), no versiones exactas: así pip
+# encuentra ruedas ya compiladas también para un Python más nuevo (p. ej. 3.15 de Homebrew). Probadas en el Mac de
+# desarrollo con Python 3.14: jsonschema 4.26.0, numpy 2.5.4, opencv-python-headless 5.0.0.93 y pillow 13.0.0.
+# mac/instalar.sh crea .venv con python3.14 si está.
+jsonschema~=4.26                # comun/motor.py: valida entrada.json y resultado.json
+numpy~=2.5                      # recortar/reencuadre.py
+opencv-python-headless~=5.0     # recortar: detector de caras YuNet (cv2.FaceDetectorYN) y lectura de cuadros
+pillow~=13.0                    # reelkit/kit/reelkit.py: rejilla de las capturas de marca (opcional)

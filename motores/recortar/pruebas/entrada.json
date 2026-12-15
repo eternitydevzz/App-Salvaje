@@ -1,0 +1,9 @@
+{
+  "version_contrato": 1,
+  "trabajo_id": "01JZ0000000000000000000001",
+  "motor": "recortar",
+  "marca_id": "01JZ0000000000000000000002",
+  "entradas": { "video": "entrada/largo.mp4", "transcripcion": "entrada/transcripcion.json" },
+  "opciones": { "max_clips": 2 },
+  "carpeta_salida": "salida/"
+}

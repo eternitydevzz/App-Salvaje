@@ -1,0 +1,45 @@
+# Datos de la persona y claves: nunca se suben
+datos/
+.mclips-datos
+.env
+.env.*
+!.env.example
+*.key
+# Dependencias y artefactos
+node_modules/
+.venv/
+__pycache__/
+.next/
+.DS_Store
+
+# Material de consulta de terceros (no se versiona)
+referencias/
+
+# Worktrees de los subagentes
+.worktrees/
+
+# Modelos de Whisper para pruebas (pesan cientos de MB; nunca se versionan)
+pruebas/modelos/
+
+# Archivos de actualización que manda el equipo (mac/actualizar.sh los usa; no son cambios locales)
+mac/*.bundle
+
+# Central de Supabase (estado local del CLI y dependencias)
+central/supabase/.temp/
+central/node_modules/
+
+# Cachés y salidas locales de herramientas
+.playwright-mcp/
+.pytest_cache/
+.claude/worktrees/
+.claude/settings.local.json
+coverage/
+*.log
+!motores/carrusel/kit/motor/pruebas/codex/*/codex.log
+
+# Bases de datos locales
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3

@@ -1,0 +1,60 @@
+# spec.json reference
+
+All times are seconds on the ORIGINAL recording (as printed by `reelkit words`). The engine maps them
+to the tightened footage. A full working example: `$REELKIT/examples/apinex/spec.json`.
+
+## Top level
+| Key | Meaning |
+|---|---|
+| `brand` | `accent` (blue boxes, frames), `good` (green), `bad` (red), `ink` (text) |
+| `footage`, `segments`, `transcript` | written by `prep`; leave as is |
+| `captions` | see below |
+| `teaser` | `{ "html": "Comenta <b>API</b> ↓", "from": t }` — pill on the presenter box until the CTA |
+| `presenter` | `face` = [x,y] of the face in the 1080×1920 footage (default [540,560]); optional `cuts` = [[t, zoom]...]; omit for automatic punch-ins |
+| `scenes` | ordered list; each `{ "id", "start", "end", "layers": [...] }`, scenes must not overlap |
+| `cta` | `{ t, keyword, label, box_at, type_at, punch_at, dm_at, dm_text }` |
+| `audio` | `{ "sfx_gain": 0.7, "extra": [[t, "file.mp3", vol]] }` |
+| `music` | `{ src, media_start, intro, bed, voice_start, fade_out, dip_before_reveal }` |
+
+## captions
+`max_words` (3) · `fix` {wrong: right} whole-word · `replace` [[a,b]] substring · `fix_after`
+[[prev, word, new]] · `force_times` {word: [a,b]} (first words if whisper is early) · `highlight`
+[words in blue box] · `green` [words in green box] · `join_next` [never break before] ·
+`no_break_after` · `break_before`.
+
+## Layers (shown one after another inside a scene)
+Common: `type`, `in` (default: scene start for the first, required for the rest), `out` (default: next
+layer's `in`), `id` (optional), `cursor` = [[t, x, y, click]] in canvas px, `silent` (no whoosh).
+
+| type | fields |
+|---|---|
+| `invoice` | `kicker, title, title_after, rows [[label, amount]], total, prefix ("$"), count_end, reveal, new_value, total_label` — the hook: counts up, strikes, flips to the offer with confetti |
+| `window` | `img` (assets/shots/<img>.jpg from `shot`), `url`, `header` (HTML; `<span class="k">` blue / `k g` green; only `<b>` and `<span class="…">` are allowed, anything else shows as text), `steps` [[t, [x1,y1,x2,y2]]] rects in the 1920-wide screenshot, `full` (full-screen cut), `instant` (start already zoomed), `header_pop` t (pops the `.k` chips), `badge {count_to, suffix, label, at, top}`, `cursor: "auto"` (clicks each step), `ladder` n (pop pitch 0–5) |
+| `counter` | `kicker, to, decimals, at, dur, unit_html, select_at, note_html, note_at, size` |
+| `logos` | `header, tiles [{img, bg} or {text}]` |
+| `signup` | `logo, step1, step2, key_text, copy_label, copied_text, step2_at, copy_at, key3d_at` (spinning 3D key) |
+| `terminal` | `kicker, lines [{text, color, type: true→typed, at}], chips [[text, ""|"g"|"dark"|"line", t]]` |
+| `checklist` | `kicker, title, items [[text, t]]` (2–3 items) |
+| `compare` | `header, at, left {label, big, sub}, right {label, big, sub, sub2}` — before/after slider |
+
+## Picking rects
+`shot` writes `captures/_grids/<name>.jpg`: the screenshot shrunk to half size, with red (y) and magenta
+(x) ruler labels every 100 px. The labels already show full-size px (the 1920-wide image), so use them
+as they are. If you measure pixels in the grid image itself, multiply by 2. Pick a rect a bit larger
+than the thing (headline, price, model card). Bigger rect = less zoom.
+
+## Replicating a copied style (Maestria Clips, all optional)
+Rules, not times: they work on any clip. Anything outside these lists or ranges is ignored. Without these keys the
+reel looks exactly as before. The brand (`brand.accent/good/bad/ink`, `brand.font`) always wins over the style.
+
+| Key | Fields |
+|---|---|
+| `look.progress` | bool, default false: with any `look` the top progress bar (a Maestria template thing) is hidden unless this is true |
+| `look.font` | one of: Inter, Montserrat, Outfit, Nunito, Oswald, League Gothic, Archivo Black, Poppins, Roboto, Open Sans, Lato, Playfair Display, EB Garamond |
+| `look.caption` | `size` 40–140 px · `weight` 700/800/900 · `upper` bool · `color` "ink"/"white" · `hl` "box" (keyword in an accent box) / "text" (keyword in accent colour) · `stroke` 0–12 px black outline · `shadow` "none"/"soft"/"hard" · `y` 300–1650 (top of the caption) · `lines` 1/2 (2 = first half small and white, second half big in the accent colour; groups of 1–2 words only show the small white line) · `anim` "pop"/"rise"/"type" (word by word)/"none" |
+| `look.video` | `contrast` 0.8–1.4 · `saturation` 0–1.6 · `brightness` 0.8–1.2 · `gradient` 0–1 (dark gradient at the bottom) · `vignette` 0–1 · `grain` 0–1 (film grain) |
+| `presenter.auto` | `every` 1–6 (a jump cut every N caption groups) · `zoom` 1.0–1.35 (punch-in; the next cut goes back to 1.0) |
+| `transitions` | `kinds` 1–4 of "zoom_blur", "flash" (warm film light leak: white, orange and pink, covering most of the frame for ~0.6 s), "whip" (fast pan with blur), "glitch", "shake", used in turn on the presenter's cuts · `intro` one of them on the first frame, or null · `every` 1–6 (only every Nth cut) |
+| `hook` | `words` 2–8 (the speaker's first words, big, at the start) · `dur` 0.8–4 s · `style` "caption" (like a two-line caption: first words small and white, the rest big in the accent colour)/"box" (accent box)/"plain" (white with a hard shadow) · `y` 250–900 |
+| `audio` | `sfx: "propios"` turns on our own sound effects (generated, no third-party files) · `whoosh` (cuts and transitions, default true) · `pop` (keywords, default true) · `impact` (hook, default true) · `riser` (before the CTA, default false) |
+| `cta.style` | "box" (default: white comment box, DM pill and arrow) / "texto" (no box: the label small and white, the keyword big in the accent colour and the DM text below, with the copied caption font and shadow). Use "texto" when the Reel has no comment box on screen |

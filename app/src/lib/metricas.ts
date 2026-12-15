@@ -1,0 +1,301 @@
+// Métricas de las publicaciones (Zernio) y ganadores. Solo se lee con la app abierta: al abrirla se recupera lo que falte.
+import type Database from "better-sqlite3";
+import { leerSecreto, simulando } from "./conexiones";
+import { conIntegracion } from "./integraciones";
+import { ErrorApiLocal } from "./api";
+import { nuevoId } from "./ulid";
+import { ahoraIso } from "./fechas";
+import { registrarError } from "./registro";
+import { huellasParecidas, exigirClaveZernio } from "./publicaciones";
+import { crearClienteZernio, retiradaEn, type AnaliticaPost } from "@/integraciones/zernio/cliente";
+import { aplicarEstadoPost } from "./estado-publicacion";
+import type { Fetch } from "@/integraciones/comun/http";
+
+/** FR-030: valor por defecto (el de la migración 0004). El que manda es `marca.umbral_pegando` (regla 31). */
+export const UMBRAL_PEGANDO = 10_000;
+export const HORAS_MINIMAS_GANADOR = 48;
+export const MINIMO_PARA_P80 = 5;
+/** Lectura de analíticas: páginas de 50 (lo que trae Zernio por defecto) y como mucho 10 por lectura (H28). */
+const POR_PAGINA_ANALITICAS = 50;
+const MAX_PAGINAS_ANALITICAS = 10;
+
+export interface MetricaPublica {
+  id: string;
+  publicacion_id: string;
+  leida_en: string;
+  vistas: number | null;
+  likes: number | null;
+  comentarios: number | null;
+  compartidos: number | null;
+  guardados: number | null;
+  /** null = no disponible (Zernio no la da para Instagram: no se inventa). */
+  retencion: number | null;
+}
+
+const COLUMNAS = "id, publicacion_id, leida_en, vistas, likes, comentarios, compartidos, guardados, retencion";
+
+export function listarMetricas(db: Database.Database, marca_id: string, publicacion_id?: string): MetricaPublica[] {
+  const sql = `SELECT ${COLUMNAS} FROM metrica WHERE marca_id = ? AND eliminado_en IS NULL ${publicacion_id ? "AND publicacion_id = ?" : ""} ORDER BY leida_en DESC, id DESC`;
+  return (publicacion_id ? db.prepare(sql).all(marca_id, publicacion_id) : db.prepare(sql).all(marca_id)) as MetricaPublica[];
+}
+
+export async function leerMetricasAhora(
+  db: Database.Database,
+  ids: { marca_id: string; persona_id: string },
+  opciones: { fetch?: Fetch; simular?: boolean; ahora?: Date } = {},
+): Promise<{ lecturas: number; sin_datos: string[]; actualizadas: number; retiradas: string[]; a_cero: string[] }> {
+  const simular = opciones.simular ?? simulando();
+  const ahora = opciones.ahora ?? new Date();
+  const actualizadas = await actualizarPendientes(db, ids, simular, opciones.fetch);
+  const vivas = () =>
+    db
+      .prepare("SELECT id, zernio_post_id, publicada_en FROM publicacion WHERE marca_id = ? AND estado = 'publicada' AND zernio_post_id IS NOT NULL AND retirada_en IS NULL AND eliminado_en IS NULL ORDER BY publicada_en DESC, id DESC")
+      .all(ids.marca_id) as { id: string; zernio_post_id: string; publicada_en: string | null }[];
+  if (!vivas().length) return { lecturas: 0, sin_datos: [], actualizadas, retiradas: [], a_cero: [] };
+  exigirClaveZernio(db, ids.marca_id, simular);
+  const retiradas = await marcarRetiradas(db, ids, vivas(), simular, opciones.fetch);
+  const pubs = vivas();
+  if (!pubs.length) return { lecturas: 0, sin_datos: [], actualizadas, retiradas, a_cero: [] };
+
+  const desde = pubs.map((p) => p.publicada_en).filter((x): x is string => !!x).sort()[0] ?? ahoraIso();
+  const zernio = crearClienteZernio({ clave: () => leerSecreto(db, ids.marca_id, "zernio"), simular, fetch: opciones.fetch });
+  const posts = await conIntegracion(db, ids, "metricas.leer", async () => {
+    const todas: AnaliticaPost[] = [];
+    for (let pagina = 1; pagina <= MAX_PAGINAS_ANALITICAS; pagina++) {
+      const lote = await zernio.leerAnaliticas({ plataforma: "instagram", desde: desde.slice(0, 10), hasta: ahora.toISOString().slice(0, 10), pagina });
+      todas.push(...lote);
+      if (lote.length < POR_PAGINA_ANALITICAS) return todas;
+    }
+    // H28: la última página vino llena; puede que queden publicaciones sin leer. Que quede en Logs, no en silencio.
+    registrarError(db, {
+      ...ids,
+      sitio: "metricas.leer",
+      texto: `Zernio tiene más analíticas de las que leo de una vez (${MAX_PAGINAS_ANALITICAS} páginas de ${POR_PAGINA_ANALITICAS} desde el ${desde.slice(0, 10)}): puede que alguna publicación se quede sin lectura.`,
+    });
+    return todas;
+  });
+
+  let lecturas = 0;
+  const sin_datos: string[] = [];
+  const a_cero: string[] = [];
+  const t = ahoraIso();
+  db.transaction(() => {
+    for (const p of pubs) {
+      const a = posts.find((x) => x.postId === p.zernio_post_id || x.latePostId === p.zernio_post_id);
+      const vacia = !a || [a.vistas, a.likes, a.comentarios, a.compartidos, a.guardados].every((v) => v === null);
+      if (!a || vacia) {
+        sin_datos.push(p.id);
+        continue;
+      }
+      // Mejora 2 de R3-11: las vistas de Zernio son el total del Reel; si ya tenía y ahora da 0, casi seguro se borró en
+      // Instagram y Zernio aún no lo sabe (tarda horas). No se guarda la fila; se avisa (un aviso por publicación).
+      const antes = a.vistas === 0 ? vistasMaximas(db, p.id) : 0;
+      if (antes > 0) {
+        a_cero.push(p.id);
+        const usuario = (db.prepare("SELECT c.usuario FROM publicacion p JOIN cuenta_social c ON c.id = p.cuenta_social_id WHERE p.id = ?").get(p.id) as { usuario: string } | undefined)?.usuario ?? "?";
+        registrarError(db, {
+          ...ids,
+          sitio: "metricas.a_cero",
+          texto: `La publicación ${p.id} de @${usuario} tenía ${antes} vistas y Zernio ahora da 0: puede que la hayas borrado en Instagram. Si es así, pulsa «Marcar como borrada» en Publicar. Mientras tanto, esas lecturas a 0 no se guardan.`,
+        });
+        continue;
+      }
+      db.prepare("INSERT INTO metrica (id, marca_id, persona_id, publicacion_id, leida_en, vistas, likes, comentarios, compartidos, guardados, retencion, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+        nuevoId(), ids.marca_id, ids.persona_id, p.id, t, a.vistas, a.likes, a.comentarios, a.compartidos, a.guardados, a.retencion, t, t,
+      );
+      lecturas++;
+    }
+  })();
+  return { lecturas, sin_datos, actualizadas, retiradas, a_cero };
+}
+
+/** Las vistas más altas que se han leído de una publicación (0 si ninguna). */
+function vistasMaximas(db: Database.Database, publicacion_id: string): number {
+  const f = db.prepare("SELECT MAX(vistas) AS m FROM metrica WHERE publicacion_id = ? AND eliminado_en IS NULL").get(publicacion_id) as { m: number | null };
+  return f.m ?? 0;
+}
+
+/**
+ * Regla 37: las publicaciones `pendiente` con `zernio_post_id` (programadas o que Zernio dejó en cola) se consultan en
+ * Zernio antes de leer analíticas: `published` → publicada (con su publishedAt o la hora de la lectura); `failed` →
+ * fallida con su error en Logs (`metricas.estado`); lo demás (programada, en cola) no cambia. Devuelve cuántas cambiaron.
+ */
+async function actualizarPendientes(db: Database.Database, ids: { marca_id: string; persona_id: string }, simular: boolean, fetch?: Fetch): Promise<number> {
+  const pendientes = db
+    .prepare("SELECT id, zernio_post_id FROM publicacion WHERE marca_id = ? AND estado = 'pendiente' AND zernio_post_id IS NOT NULL AND eliminado_en IS NULL")
+    .all(ids.marca_id) as { id: string; zernio_post_id: string }[];
+  if (!pendientes.length) return 0;
+  exigirClaveZernio(db, ids.marca_id, simular);
+  const zernio = crearClienteZernio({ clave: () => leerSecreto(db, ids.marca_id, "zernio"), simular, fetch });
+  const posts = await conIntegracion(db, ids, "metricas.estado", () => zernio.buscarPublicaciones({ ids: pendientes.map((p) => p.zernio_post_id) }));
+  let cambiadas = 0;
+  db.transaction(() => {
+    for (const p of pendientes) {
+      const post = posts.find((x) => x._id === p.zernio_post_id);
+      if (post && aplicarEstadoPost(db, ids, p.id, post, "metricas.estado")) cambiadas++;
+    }
+  })();
+  return cambiadas;
+}
+
+/** Como mucho se comprueban así de publicaciones por lectura (las más recientes): una consulta a Zernio por cada una. */
+const MAX_COMPROBAR_RETIRADAS = 50;
+
+/**
+ * R3-11 (hallazgo 1): un Reel borrado en Instagram sigue «published» en Zernio, pero su entrada trae
+ * removedFromPlatformAt (lo detecta con su propia sincronización: horas de retraso). Se guarda en retirada_en y
+ * ya no se leen sus métricas. Si Zernio no responde, se sigue leyendo y el fallo queda en Logs una vez.
+ */
+async function marcarRetiradas(
+  db: Database.Database,
+  ids: { marca_id: string; persona_id: string },
+  pubs: { id: string; zernio_post_id: string }[],
+  simular: boolean,
+  fetch?: Fetch,
+): Promise<string[]> {
+  const zernio = crearClienteZernio({ clave: () => leerSecreto(db, ids.marca_id, "zernio"), simular, fetch });
+  const retiradas: string[] = [];
+  let fallo: string | null = null;
+  for (const p of pubs.slice(0, MAX_COMPROBAR_RETIRADAS)) {
+    try {
+      const post = await zernio.obtenerPublicacion(p.zernio_post_id);
+      const cuando = post ? retiradaEn(post) : null;
+      if (!cuando) continue;
+      db.prepare("UPDATE publicacion SET retirada_en = ?, actualizado_en = ? WHERE id = ?").run(cuando, ahoraIso(), p.id);
+      retiradas.push(p.id);
+    } catch (e) {
+      fallo ??= e instanceof Error ? e.message : String(e);
+    }
+  }
+  if (fallo) registrarError(db, { ...ids, sitio: "metricas.retiradas", texto: `No pude comprobar en Zernio si alguna publicación se borró de Instagram: ${fallo}` });
+  return retiradas;
+}
+
+export interface GanadorPublico {
+  publicacion_id: string | null;
+  huella_dhash: string;
+  motivo: "p80" | "manual";
+  vistas: number | null;
+  pegando: boolean;
+  /** FR-032 (regla 44): un ganador es un vídeo. Todas sus publicaciones no borradas (huella igual o parecida). */
+  publicaciones: string[];
+}
+
+/** El mismo vídeo: huella idéntica o parecida (la misma comparación que la regla de los 4 días). */
+const mismoVideo = (a: string | null, b: string | null) => (a !== null && a === b) || huellasParecidas(a, b);
+
+interface Lectura {
+  publicacion_id: string;
+  vistas: number | null;
+  leida_en: string;
+}
+
+/** Percentil por rango más cercano: el valor por debajo del cual queda el p % de la muestra. */
+export function percentil(valores: number[], p: number): number {
+  const v = [...valores].sort((a, b) => a - b);
+  return v[Math.max(0, Math.ceil((p / 100) * v.length) - 1)];
+}
+
+/** ¿Superó las vistas de «pegando» durante sus primeras 24 h? Solo cuentan lecturas hechas dentro de esas 24 h. */
+function pegandoPublicaciones(db: Database.Database, marca_id: string, umbral: number): Set<string> {
+  const filas = db
+    .prepare(
+      `SELECT p.id FROM publicacion p JOIN metrica m ON m.publicacion_id = p.id AND m.eliminado_en IS NULL
+        WHERE p.marca_id = ? AND p.publicada_en IS NOT NULL AND m.vistas > ? AND m.leida_en <= strftime('%Y-%m-%dT%H:%M:%SZ', p.publicada_en, '+24 hours')
+        GROUP BY p.id`,
+    )
+    .all(marca_id, umbral) as { id: string }[];
+  return new Set(filas.map((f) => f.id));
+}
+
+/** Publicaciones (no borradas) con huella: primero las publicadas y, entre ellas, la más reciente. */
+function publicacionesConHuella(db: Database.Database, marca_id: string): { id: string; huella_dhash: string }[] {
+  return db
+    .prepare(
+      `SELECT p.id, v.huella_dhash FROM publicacion p JOIN version v ON v.id = p.version_id
+        WHERE p.marca_id = ? AND p.eliminado_en IS NULL AND v.huella_dhash IS NOT NULL
+        ORDER BY (p.estado = 'publicada') DESC, p.publicada_en DESC, p.id DESC`,
+    )
+    .all(marca_id) as { id: string; huella_dhash: string }[];
+}
+
+/** El umbral de «pegando» de la marca (regla 31); si la columna no tuviera valor, el de siempre. */
+export function umbralPegando(db: Database.Database, marca_id: string): number {
+  const f = db.prepare("SELECT umbral_pegando FROM marca WHERE id = ?").get(marca_id) as { umbral_pegando: number | null } | undefined;
+  return f?.umbral_pegando ?? UMBRAL_PEGANDO;
+}
+
+export function calcularGanadores(
+  db: Database.Database,
+  marca_id: string,
+  ahora: Date = new Date(),
+): { ganadores: GanadorPublico[]; p80: number | null; aviso: string | null; aviso_en: string | null; pegando: string[]; umbral_pegando: number } {
+  const limite = new Date(ahora.getTime() - HORAS_MINIMAS_GANADOR * 3_600_000).toISOString();
+  const pubs = db
+    .prepare(
+      `SELECT p.id, v.huella_dhash FROM publicacion p LEFT JOIN version v ON v.id = p.version_id
+        WHERE p.marca_id = ? AND p.estado = 'publicada' AND p.eliminado_en IS NULL AND p.publicada_en IS NOT NULL AND p.publicada_en <= ?`,
+    )
+    .all(marca_id, limite) as { id: string; huella_dhash: string | null }[];
+  // La última lectura de cada publicación, elegida en SQLite: la lectura horaria suma una fila por publicación y hora,
+  // y traerlas todas a memoria para quedarse con la última crecía sin fin.
+  const ultimas = new Map<string, Lectura>();
+  const sqlUltimas = `SELECT publicacion_id, vistas, leida_en FROM (
+      SELECT publicacion_id, vistas, leida_en, ROW_NUMBER() OVER (PARTITION BY publicacion_id ORDER BY leida_en DESC, id DESC) AS n
+        FROM metrica WHERE marca_id = ? AND eliminado_en IS NULL AND vistas IS NOT NULL
+    ) WHERE n = 1`;
+  for (const m of db.prepare(sqlUltimas).all(marca_id) as Lectura[]) ultimas.set(m.publicacion_id, m);
+  const medidas = pubs.filter((p) => ultimas.has(p.id)).map((p) => ({ ...p, vistas: ultimas.get(p.id)!.vistas as number }));
+  const umbral_pegando = umbralPegando(db, marca_id);
+  const pegando = pegandoPublicaciones(db, marca_id, umbral_pegando);
+  const ganadores: GanadorPublico[] = [];
+  let p80: number | null = null;
+  let aviso: string | null = null;
+  let aviso_en: string | null = null; // regla 32: el mismo aviso en inglés
+  if (medidas.length >= MINIMO_PARA_P80) {
+    p80 = percentil(medidas.map((m) => m.vistas), 80);
+    for (const m of medidas) {
+      if (!(m.vistas >= p80 && m.vistas > 0 && m.huella_dhash)) continue;
+      // Regla 44: otra publicación del mismo vídeo no es otro ganador; la de más vistas lo representa.
+      const ya = ganadores.find((g) => mismoVideo(g.huella_dhash, m.huella_dhash));
+      if (!ya) ganadores.push({ publicacion_id: m.id, huella_dhash: m.huella_dhash, motivo: "p80", vistas: m.vistas, pegando: false, publicaciones: [] });
+      else if (m.vistas > (ya.vistas ?? 0)) Object.assign(ya, { publicacion_id: m.id, huella_dhash: m.huella_dhash, vistas: m.vistas });
+    }
+  } else {
+    aviso = `Hacen falta al menos ${MINIMO_PARA_P80} publicaciones con ${HORAS_MINIMAS_GANADOR} horas y métricas para calcular el 20 % mejor (hay ${medidas.length}).`;
+    aviso_en = `At least ${MINIMO_PARA_P80} posts that are ${HORAS_MINIMAS_GANADOR} hours old and have metrics are needed to work out the top 20% (there are ${medidas.length}).`;
+  }
+  const todas = publicacionesConHuella(db, marca_id);
+  for (const g of db.prepare("SELECT huella_dhash FROM ganador WHERE marca_id = ? AND motivo = 'manual' AND eliminado_en IS NULL").all(marca_id) as { huella_dhash: string }[]) {
+    if (ganadores.some((x) => mismoVideo(x.huella_dhash, g.huella_dhash))) continue;
+    // A6: si su publicación aún no tiene 48 h (o no está en el cálculo), se busca igualmente para unirla a su fila.
+    const pub = pubs.find((p) => mismoVideo(p.huella_dhash, g.huella_dhash)) ?? todas.find((p) => mismoVideo(p.huella_dhash, g.huella_dhash));
+    ganadores.push({ publicacion_id: pub?.id ?? null, huella_dhash: g.huella_dhash, motivo: "manual", vistas: pub ? (ultimas.get(pub.id)?.vistas ?? null) : null, pegando: false, publicaciones: [] });
+  }
+  for (const g of ganadores) {
+    const delVideo = todas.filter((p) => mismoVideo(p.huella_dhash, g.huella_dhash)).map((p) => p.id);
+    if (g.publicacion_id && !delVideo.includes(g.publicacion_id)) delVideo.unshift(g.publicacion_id);
+    g.publicaciones = delVideo;
+    g.pegando = delVideo.some((id) => pegando.has(id));
+  }
+  return { ganadores, p80, aviso, aviso_en, pegando: [...pegando], umbral_pegando };
+}
+
+export function marcarGanadorManual(db: Database.Database, ids: { marca_id: string; persona_id: string }, publicacion_id: unknown): GanadorPublico {
+  if (typeof publicacion_id !== "string" || !publicacion_id.trim()) throw new ErrorApiLocal("datos_invalidos", "Indica la publicación que quieres marcar como ganadora.", 400, {
+    mensaje_en: "Choose the post you want to mark as a winner.",
+    campo: "publicacion_id",
+  });
+  const f = db
+    .prepare("SELECT p.id, v.huella_dhash FROM publicacion p LEFT JOIN version v ON v.id = p.version_id WHERE p.id = ? AND p.marca_id = ? AND p.eliminado_en IS NULL")
+    .get(publicacion_id.trim(), ids.marca_id) as { id: string; huella_dhash: string | null } | undefined;
+  if (!f) throw new ErrorApiLocal("no_encontrado", "No existe esa publicación.", 404);
+  if (!f.huella_dhash) throw new ErrorApiLocal("sin_huella", "Esa publicación no tiene huella de vídeo, así que no se puede marcar como ganadora.");
+  const marcadas = db.prepare("SELECT huella_dhash FROM ganador WHERE marca_id = ? AND motivo = 'manual' AND eliminado_en IS NULL").all(ids.marca_id) as { huella_dhash: string }[];
+  if (!marcadas.some((m) => mismoVideo(m.huella_dhash, f.huella_dhash))) {
+    const t = ahoraIso();
+    db.prepare("INSERT INTO ganador (id, marca_id, persona_id, huella_dhash, motivo, marcado_en, creado_en, actualizado_en) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?)").run(nuevoId(), ids.marca_id, ids.persona_id, f.huella_dhash, t, t, t);
+  }
+  const g = calcularGanadores(db, ids.marca_id).ganadores.find((x) => x.publicaciones.includes(f.id));
+  return g ?? { publicacion_id: f.id, huella_dhash: f.huella_dhash, motivo: "manual", vistas: null, pegando: false, publicaciones: [f.id] };
+}

@@ -1,0 +1,654 @@
+"""Motor reelkit (esqueleto): clip de cara a cámara + transcripción + spec.json -> reel 1080x1920.
+
+    python3 motores/reelkit/ejecutar.py --entrada <carpeta>/entrada.json
+
+entradas:
+  video            clip de cara a cámara (el ORIGINAL: los tiempos del spec están en su reloj)
+  transcripcion    la que escribe el motor transcribir (no se vuelve a pasar Whisper)
+  spec             spec.json del estilo (lo escribe la app o Claude con la skill reel-maestria)
+  captura_<nombre> (opcionales) capturas de páginas oficiales -> assets/shots/<nombre>.jpg (PNG y WebP se convierten)
+  logo             (opcional) logo de la marca (PNG, JPEG o WebP) -> assets/brand/logo.<ext> y `brand.logo` en el spec;
+                   sale en el cierre. Sin él, el spec no lleva `brand.logo`.
+  musica           (opcional) pista de la marca (MP3, M4A o WAV) -> assets/music.m4a (AAC, en bucle hasta cubrir el
+                   reel) y `music.src = "assets/music.m4a"` en el spec. Sin ella, el spec no lleva `music` (sin música).
+opciones: velocidad (por defecto 1.08, como reelkit); cortes [[a, b], …] en el reloj del clip (segundos del vídeo de
+  entrada, hasta 50), que se restan de los tramos de voz antes de unirlos; mejoras {enfasis, muletillas, umbral_auto,
+  cierre_sync, volumen} (todas true por defecto: Q2–Q6 de docs/CALIDAD-MOTOR-2026-12-13.md).
+Al final escribe calidad.json (Q1, calidad.py) y lo pone en datos.calidad.
+
+Usa el kit copiado en motores/reelkit/kit (sin assets/sfx ni ejemplos pesados; parchado en cmd_init y
+build_audio). MCLIPS_REELKIT, si está, manda sobre la copia (carpeta con reelkit.py). Pasos: `reelkit.py init`, recorte de silencios y aceleración (detect_speech
+del kit), transcript.json desde nuestra transcripción, y `reelkit.py render` (HyperFrames fijado por el kit).
+Música solo si la pide la persona (`entradas.musica`, diseño 2026-12-14 parte B). npm va sin red
+(npm_config_offline): si HyperFrames no está ya en este equipo, falla con un error claro en vez de descargar.
+"""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from comun import motor  # noqa: E402
+from reelkit import calidad  # noqa: E402
+from reelkit import sfx  # noqa: E402
+
+VELOCIDAD = 1.08
+VELOCIDAD_MIN, VELOCIDAD_MAX = 0.5, 100.0  # lo que acepta el filtro atempo de ffmpeg
+MARGEN_FINAL = 1.4   # segundos entre el último tiempo del spec (dm_at) y el final de la voz
+VOZ_MINIMA = 1.0     # si tras el margen quedan menos segundos que estos, no hay forma de montar el reel
+TIEMPOS_CAPA = ("in", "out", "count_end", "reveal", "header_pop", "at", "select_at", "note_at", "step2_at", "copy_at",
+                "key3d_at")
+KIT_COPIADO = Path(__file__).resolve().parent / "kit"  # copia del kit, sin sfx (P5)
+
+
+def buscar_kit() -> Path:
+    carpeta = os.environ.get("MCLIPS_REELKIT")
+    if not carpeta and (KIT_COPIADO / "reelkit.py").is_file():
+        return KIT_COPIADO
+    if carpeta and (Path(carpeta) / "reelkit.py").is_file():
+        return Path(carpeta)
+    raise motor.ErrorMotor("falta_reelkit", "No está instalado el editor de reels (reelkit). Vuelve a ejecutar el instalador.",
+                           f"MCLIPS_REELKIT={carpeta!r} sin reelkit.py")
+
+
+def cargar_kit(kit: Path):
+    spec = importlib.util.spec_from_file_location("reelkit_kit", kit / "reelkit.py")
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def correr_kit(kit: Path, args: list[str], cwd: Path, codigo: str, mensaje: str) -> str:
+    entorno = motor.entorno_hyperframes()
+    proc = subprocess.run([sys.executable, str(kit / "reelkit.py"), *args], cwd=cwd, capture_output=True, text=True,
+                          env=entorno)
+    salida = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        raise motor.fallo_externo(codigo, mensaje, f"reelkit {args[0]} salió con {proc.returncode}: {salida.strip()[-3000:]}",
+                                  salida)
+    return salida
+
+
+def copiar_captura(origen: Path, destino: Path) -> None:
+    """La capa `window` del kit lee siempre assets/shots/<nombre>.jpg: un JPG se copia tal cual y una captura PNG o WebP
+    se convierte a JPG con Pillow (ya es dependencia de los motores)."""
+    if origen.suffix.lower() in (".jpg", ".jpeg"):
+        shutil.copyfile(origen, destino)
+        return
+    try:
+        from PIL import Image
+        with Image.open(origen) as im:
+            fondo = Image.new("RGB", im.size, (255, 255, 255))
+            rgba = im.convert("RGBA")
+            fondo.paste(rgba, mask=rgba.getchannel("A"))
+            fondo.save(destino, "JPEG", quality=92)
+    except Exception as e:  # noqa: BLE001 - cualquier fallo al leer la imagen es una captura ilegible
+        raise motor.ErrorMotor("captura_ilegible", "No se pudo leer una de las capturas del estilo. Súbela de nuevo en JPG o PNG.",
+                               f"{origen.name}: {e}") from e
+
+
+def _mapear_tiempos(spec: dict, f) -> dict:
+    """Copia del spec con `f` aplicada a cada tiempo conocido (los de la plantilla del kit); lo demás no se toca."""
+    s = copy.deepcopy(spec)
+    if isinstance(s.get("teaser"), dict) and "from" in s["teaser"]:
+        s["teaser"]["from"] = f(s["teaser"]["from"])
+    if isinstance(s.get("cta"), dict):
+        for k in ("t", "box_at", "type_at", "punch_at", "dm_at"):
+            if s["cta"].get(k) is not None:
+                s["cta"][k] = f(s["cta"][k])
+    for par in (s.get("presenter") or {}).get("cuts") or []:
+        par[0] = f(par[0])
+    for par in (s.get("audio") or {}).get("extra") or []:
+        par[0] = f(par[0])
+    for ab in ((s.get("captions") or {}).get("force_times") or {}).values():
+        ab[0], ab[1] = f(ab[0]), f(ab[1])
+    for esc in s.get("scenes") or []:
+        esc["start"], esc["end"] = f(esc["start"]), f(esc["end"])
+        for capa in esc.get("layers") or []:
+            for k in TIEMPOS_CAPA:
+                if capa.get(k) is not None:
+                    capa[k] = f(capa[k])
+            if isinstance(capa.get("badge"), dict) and capa["badge"].get("at") is not None:
+                capa["badge"]["at"] = f(capa["badge"]["at"])
+            for clave, pos in (("steps", 0), ("cursor", 0), ("chips", 2), ("items", 1)):
+                if isinstance(capa.get(clave), list):
+                    for par in capa[clave]:
+                        if isinstance(par, list) and len(par) > pos:
+                            par[pos] = f(par[pos])
+            for linea in capa.get("lines") or []:
+                if isinstance(linea, dict) and linea.get("at") is not None:
+                    linea["at"] = f(linea["at"])
+    return s
+
+
+def cierre_al_final(spec: dict, fin_voz: float) -> dict:
+    """Estilo de serie (R3-11): `cta.desde_el_final` = segundos antes del final de la voz en que empieza el cierre. Los
+    demás tiempos del cierre (relativos a `t` en el spec) conservan su distancia. Sin la clave, el spec no cambia."""
+    cta = spec.get("cta")
+    if not isinstance(cta, dict) or cta.get("desde_el_final") is None:
+        return spec
+    s = copy.deepcopy(spec)
+    c = s["cta"]
+    nuevo_t = round(max(0.5, fin_voz - float(c.pop("desde_el_final"))), 3)
+    desplazar = nuevo_t - float(c.get("t") or 0.0)
+    for k in ("t", "box_at", "type_at", "punch_at", "dm_at"):
+        if c.get(k) is not None:
+            c[k] = round(c[k] + desplazar, 3)
+    return s
+
+
+def adaptar_spec(spec: dict, fin_voz: float) -> tuple[dict, float]:
+    """P6: si algún tiempo del spec no cabe en la voz (la plantilla del kit está pensada para ~28 s), los encoge todos
+    en la misma proporción. Devuelve (spec nuevo, factor); factor 1.0 = no hizo falta tocar nada."""
+    mayor = [0.0]
+
+    def ver(t):
+        mayor[0] = max(mayor[0], t)
+        return t
+
+    _mapear_tiempos(spec, ver)
+    limite = fin_voz - MARGEN_FINAL
+    if mayor[0] <= limite:
+        return spec, 1.0
+    if limite < VOZ_MINIMA:
+        raise motor.ErrorMotor("clip_muy_corto", "El clip es demasiado corto para montar este estilo de reel.",
+                               f"la voz dura {fin_voz:.1f} s y hacen falta al menos {VOZ_MINIMA + MARGEN_FINAL:.1f} s")
+    factor = limite / mayor[0]
+    nuevo = _mapear_tiempos(spec, lambda t: round(t * factor, 3))
+    # Al encoger, el precio nuevo de la factura («AHORA: $0») apenas se leía (0,23 s con una voz de 14 s): se adelanta
+    # el `reveal` para dejar tras él lo mismo que la plantilla, sin ir antes del final del contador.
+    for esc_o, esc in zip(spec.get("scenes") or [], nuevo.get("scenes") or []):
+        for capa_o, capa in zip(esc_o.get("layers") or [], esc.get("layers") or []):
+            if capa.get("type") != "invoice" or capa.get("reveal") is None or capa_o.get("reveal") is None:
+                continue
+            queda = esc_o["end"] - capa_o["reveal"]
+            minimo = (capa.get("count_end") or 0.0) + 0.1
+            capa["reveal"] = round(max(minimo, min(capa["reveal"], esc["end"] - queda)), 3)
+    return nuevo, factor
+
+
+def leer_velocidad(valor: object) -> float:
+    """opciones.velocidad: sin ella, la de reelkit; si viene, un número entre 0.5 y 100 (lo que admite atempo)."""
+    if valor is None:
+        return VELOCIDAD
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not VELOCIDAD_MIN <= valor <= VELOCIDAD_MAX:
+        raise motor.ErrorMotor("velocidad_invalida",
+                               f"La velocidad del reel debe ser un número entre {VELOCIDAD_MIN} y {VELOCIDAD_MAX:g}.",
+                               f"opciones.velocidad={valor!r}")
+    return float(valor)
+
+
+MAX_CORTES = 50
+MIGAJA = 0.05  # un trozo de voz más corto que esto tras restar los cortes no se monta (ffmpeg no lo recorta bien)
+
+
+def leer_cortes(valor: object, duracion: float) -> list[list[float]]:
+    """opciones.cortes: [[a, b], …] en el reloj del clip, con 0 ≤ a < b ≤ duración del vídeo y como mucho 50."""
+    if valor is None:
+        return []
+
+    def mal(detalle: str) -> motor.ErrorMotor:
+        return motor.ErrorMotor("cortes_invalidos",
+                                f"Los cortes del reel no son válidos: cada corte es [inicio, fin] en segundos del clip, "
+                                f"dentro de su duración ({duracion:.1f} s), y como mucho {MAX_CORTES} cortes.",
+                                f"opciones.cortes: {detalle}")
+
+    if not isinstance(valor, list):
+        raise mal(f"no es una lista: {valor!r}"[:300])
+    if len(valor) > MAX_CORTES:
+        raise mal(f"{len(valor)} cortes")
+    cortes = []
+    for i, par in enumerate(valor):
+        if not isinstance(par, list) or len(par) != 2 or any(
+                isinstance(x, bool) or not isinstance(x, (int, float)) or x != x for x in par):
+            raise mal(f"el corte {i} no es [inicio, fin]: {par!r}"[:300])
+        a, b = float(par[0]), float(par[1])
+        if not 0 <= a < b or b > duracion + 0.01:
+            raise mal(f"el corte {i} [{a}, {b}] no cabe en 0–{duracion:.2f} s")
+        cortes.append([a, b])
+    return cortes
+
+
+def restar_cortes(segs: list[list[float]], cortes: list[list[float]]) -> list[list[float]]:
+    """Tramos de voz menos los cortes (todo en el reloj del clip). Un tramo partido por un corte queda en dos; los
+    trozos de menos de MIGAJA se tiran."""
+    quedan = [[float(a), float(b)] for a, b in segs]
+    for c0, c1 in sorted(cortes):
+        nuevos = []
+        for a, b in quedan:
+            if c1 <= a or c0 >= b:
+                nuevos.append([a, b])
+                continue
+            if c0 - a >= MIGAJA:
+                nuevos.append([a, round(c0, 3)])
+            if b - c1 >= MIGAJA:
+                nuevos.append([round(c1, 3), b])
+        quedan = nuevos
+    return quedan
+
+
+def dentro_de_un_corte(palabra: dict, cortes: list[list[float]]) -> bool:
+    centro = (palabra["inicio"] + palabra["fin"]) / 2
+    return any(a <= centro <= b for a, b in cortes)
+
+
+# ------------------------------------------------------------------ mejoras (F9: Q2–Q6), sin tocar el kit
+
+MEJORAS = ("enfasis", "muletillas", "umbral_auto", "cierre_sync", "volumen")
+
+
+def leer_mejoras(valor: object) -> dict[str, bool]:
+    """opciones.mejoras: {enfasis, muletillas, umbral_auto, cierre_sync, volumen}, todas true por defecto."""
+    todas = {k: True for k in MEJORAS}
+    if valor is None:
+        return todas
+    if not isinstance(valor, dict) or any(k not in MEJORAS or not isinstance(v, bool) for k, v in valor.items()):
+        raise motor.ErrorMotor("opciones_invalidas",
+                               "Las mejoras del reel no son válidas: cada una (" + ", ".join(MEJORAS) +
+                               ") es true o false.", f"opciones.mejoras={valor!r}"[:300])
+    return {**todas, **valor}
+
+
+def _limpia(texto: str) -> str:
+    """Como `clean` de build.py: lo que el kit compara con captions.highlight."""
+    return texto.strip().strip(",.;:¿?¡!")
+
+
+# Q2 · énfasis automático
+VENTANA_ENFASIS, MAX_POR_VENTANA = 5.0, 2
+NUMEROS = {"dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "veinte", "treinta", "cien",
+           "mil", "millón", "millones", "doble", "triple", "mitad"}
+DINERO = {"euros", "euro", "dólares", "dólar", "€", "$"}
+GRATIS = {"gratis", "gratuito", "gratuita", "gratuitos", "gratuitas"}
+FUNCION = {"porque", "cuando", "también", "entonces", "nosotros", "vosotros", "aunque", "mientras", "siempre",
+           "ninguna", "ninguno", "algunos", "algunas", "estamos", "estaban", "tenemos", "habéis", "tienes"}
+
+
+def enfasis_auto(spec: dict, palabras: list[dict]) -> dict:
+    """Q2: si captions.highlight y captions.green vienen vacíos, los rellena con números, dinero, «gratis» y la palabra
+    del cierre (dinero y «gratis» también en verde), con 1–2 resaltadas cada 5 s. El kit resalta por palabra (todas
+    sus apariciones), así que una palabra entra solo si ninguna de sus apariciones pasa de 2 en 5 s. Donde no hay
+    ninguna, entra la palabra más larga (≥ 7 letras) de esos 5 s."""
+    cap = spec.get("captions") if isinstance(spec.get("captions"), dict) else {}
+    if cap.get("highlight") or cap.get("green"):
+        return spec
+    clave = str((spec.get("cta") or {}).get("keyword") or "") if isinstance(spec.get("cta"), dict) else ""
+    clave = "" if clave.upper() == "PALABRA" else clave
+    apariciones: dict[str, list[float]] = {}
+    for w in palabras:
+        apariciones.setdefault(_limpia(w["texto"]), []).append(w["inicio"])
+    candidatas: list[tuple[int, float, str, bool]] = []  # (prioridad, inicio, palabra, verde)
+    for i, w in enumerate(palabras):
+        limpia = _limpia(w["texto"])
+        baja = limpia.lower()
+        siguiente = _limpia(palabras[i + 1]["texto"]).lower() if i + 1 < len(palabras) else ""
+        if not limpia:
+            continue
+        if clave and baja == clave.lower():
+            candidatas.append((0, w["inicio"], limpia, False))
+        elif "€" in limpia or "$" in limpia or (any(c.isdigit() for c in limpia) and siguiente in DINERO):
+            candidatas.append((1, w["inicio"], limpia, True))
+        elif baja in GRATIS:
+            candidatas.append((1, w["inicio"], limpia, True))
+        elif any(c.isdigit() for c in limpia) or baja in NUMEROS:
+            candidatas.append((2, w["inicio"], limpia, False))
+    elegidas: list[str] = []
+    verdes: list[str] = []
+    tiempos: list[float] = []
+
+    def cabe(palabra: str) -> bool:
+        nuevos = sorted(tiempos + apariciones[palabra])
+        return all(sum(1 for u in nuevos if t <= u < t + VENTANA_ENFASIS) <= MAX_POR_VENTANA for t in nuevos)
+
+    def elegir(palabra: str, verde: bool) -> None:
+        if palabra in elegidas or not cabe(palabra):
+            return
+        elegidas.append(palabra)
+        tiempos.extend(apariciones[palabra])
+        if verde:
+            verdes.append(palabra)
+
+    for _, _, palabra, verde in sorted(candidatas):
+        elegir(palabra, verde)
+    if palabras:  # relleno: al menos una cada 5 s
+        fin = palabras[-1]["fin"]
+        t = 0.0
+        while t < fin:
+            if not any(t <= u < t + VENTANA_ENFASIS for u in tiempos):
+                en_ventana = [_limpia(w["texto"]) for w in palabras if t <= w["inicio"] < t + VENTANA_ENFASIS]
+                largas = sorted((x for x in en_ventana if len(x) >= 7 and x.lower() not in FUNCION),
+                                key=lambda x: -len(x))
+                for x in largas:
+                    antes = len(elegidas)
+                    elegir(x, False)
+                    if len(elegidas) > antes:
+                        break
+            t += VENTANA_ENFASIS
+    if not elegidas:
+        return spec
+    nuevo = copy.deepcopy(spec)
+    nuevo.setdefault("captions", {})
+    nuevo["captions"]["highlight"] = elegidas
+    nuevo["captions"]["green"] = verdes
+    return nuevo
+
+
+# Q3 · muletillas y huecos
+MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "eem", "ehm", "mm", "mmm", "hmm", "mmh"}
+CON_COMA_AL_INICIO = {"bueno", "pues", "vale"}  # «Bueno, …» al principio de una frase; «bueno» a secas, no
+HUECO_MAXIMO, MARGEN_HUECO = 0.25, 0.06
+
+
+def cortes_de_muletillas(palabras: list[dict]) -> list[list[float]]:
+    """Q3: tramos (reloj del clip) que quitar: cada muletilla («eh», «em», «mm»…; al principio de una frase, «este» y
+    «bueno,»/«pues,»/«vale,» con coma) y cada hueco de más de 0,25 s entre dos palabras, dejando 0,06 s de margen a
+    cada lado."""
+    cortes = []
+    for i, w in enumerate(palabras):
+        baja = _limpia(w["texto"]).lower()
+        anterior = palabras[i - 1] if i else None
+        empieza_frase = anterior is None or anterior["texto"].strip()[-1:] in ".?!…" or w["inicio"] - anterior["fin"] > 0.5
+        final = w["texto"].strip()[-1:]
+        de_inicio = empieza_frase and i + 1 < len(palabras) and (
+            (baja == "este" and final not in ".?!") or (baja in CON_COMA_AL_INICIO and final == ","))
+        if baja in MULETILLAS or de_inicio:
+            cortes.append([round(w["inicio"], 3), round(w["fin"], 3)])
+        if anterior is not None and w["inicio"] - anterior["fin"] > HUECO_MAXIMO:
+            cortes.append([round(anterior["fin"] + MARGEN_HUECO, 3), round(w["inicio"] - MARGEN_HUECO, 3)])
+    return cortes
+
+
+# Q4 · umbral de silencio por clip
+def umbral_silencio(media_db: float) -> int:
+    """noise = volumen medio − 18 dB, entre −50 y −28."""
+    return int(round(min(-28.0, max(-50.0, media_db - 18.0))))
+
+
+def volumen_medio(video: Path) -> float | None:
+    proc = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(video), "-vn", "-af", "volumedetect",
+                           "-f", "null", "-"], capture_output=True, text=True)
+    hallado = re.search(r"mean_volume:\s*(-?[\d.]+) dB", proc.stderr)
+    return float(hallado.group(1)) if hallado else None
+
+
+# Q5 · cierre sincronizado
+COMENTA = {"comenta", "comentad", "comenten", "comentá", "coméntame", "comentame", "comentadme", "coméntanos",
+           "comentanos"}
+ANTES_DE_COMENTA = 0.3
+
+
+def cierre_sincronizado(spec: dict, palabras: list[dict], fin_voz: float) -> dict:
+    """Q5: con el estilo de serie (`cta.desde_el_final`), si se dice «comenta» en el último 40 % de la voz, el cierre
+    entra 0,3 s antes de la última vez que se dice. Si no, el spec no cambia (y sigue desde_el_final, como hoy). No
+    alarga el vídeo (eso pediría tocar build.py)."""
+    cta = spec.get("cta")
+    if not isinstance(cta, dict) or cta.get("desde_el_final") is None:
+        return spec
+    dichas = [w for w in palabras if _limpia(w["texto"]).lower() in COMENTA and 0.6 * fin_voz <= w["inicio"]]
+    if not dichas:
+        return spec
+    # Todo el cierre (hasta su último tiempo) debe caber antes de MARGEN_FINAL; si no, adaptar_spec encogería todo.
+    resto = max([float(cta[k]) - float(cta.get("t") or 0.0) for k in ("box_at", "type_at", "punch_at", "dm_at")
+                 if cta.get(k) is not None] or [0.0])
+    nuevo_t = round(min(dichas[-1]["inicio"] - ANTES_DE_COMENTA, fin_voz - MARGEN_FINAL - resto), 3)
+    if nuevo_t < 0.5 * fin_voz:
+        return spec
+    s = copy.deepcopy(spec)
+    c = s["cta"]
+    c.pop("desde_el_final")
+    desplazar = nuevo_t - float(c.get("t") or 0.0)
+    for k in ("t", "box_at", "type_at", "punch_at", "dm_at"):
+        if c.get(k) is not None:
+            c[k] = round(c[k] + desplazar, 3)
+    return s
+
+
+# La validación de la transcripción vive en comun.motor: recortar la usa igual.
+leer_palabras = motor.leer_palabras
+
+
+def tiene_audio(video: Path) -> bool:
+    proc = motor.correr(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                         "-of", "csv=p=0", str(video)],
+                        "video_ilegible", "No se pudo leer el vídeo. Prueba con otro archivo o expórtalo de nuevo.",
+                        text=True)
+    return bool(proc.stdout.strip())
+
+
+# Q6: −14 LUFS y pico −1 dB. En estéreo: el render de HyperFrames sale en estéreo y una voz mono normalizada en mono
+# subía 3 LU al duplicarse (−11 LUFS medido en un render real).
+NORMALIZAR = ",aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1:LRA=11,aresample=48000"
+
+
+def preparar_video(rk, crudo: Path, proyecto: Path, velocidad: float, ctx: motor.Contexto | None = None,
+                   cortes: list[list[float]] | None = None, ruido: int | None = None, volumen: bool = False) -> int:
+    """Lo mismo que `reelkit prep` (cortar silencios y acelerar) pero sin volver a transcribir.
+
+    `cortes` (reloj del clip) se restan de los tramos de voz antes de unirlos. `ruido` (Q4) es el umbral de silencio
+    de este clip (sin él, el del kit, −35 dB). `volumen` (Q6) normaliza a −14 LUFS con pico −1 dB. detect_speech mide la voz en el audio: si el audio sigue después de la última imagen, los tramos se cortan donde
+    acaba la imagen (si no, el reel tendría voz sin fotogramas) y se avisa."""
+    segs = rk.detect_speech(str(crudo)) if ruido is None else rk.detect_speech(str(crudo), noise=ruido)
+    imagen = motor.duracion_imagen_s(crudo)
+    recortados = [[a, round(min(b, imagen), 2)] for a, b in segs if a < imagen - 0.05]
+    perdido = sum(b - a for a, b in segs) - sum(b - a for a, b in recortados)
+    if perdido > 0.3 and ctx is not None:  # unas centésimas de audio de más al final son normales: sin aviso
+        ctx.aviso(f"La voz sigue después de que acabe la imagen del clip ({imagen:.1f} s): esa parte no entra en el reel.")
+    segs = restar_cortes(recortados, cortes or [])
+    if not segs:
+        raise motor.ErrorMotor("sin_voz", "No se encontró voz en el clip.", "detect_speech no devolvió tramos")
+    (proyecto / "segments.json").write_text(json.dumps({"speed": velocidad, "segments": segs}), encoding="utf-8")
+    fc, partes = [], []
+    for i, (a, b) in enumerate(segs):
+        fc.append(f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS[v{i}];[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS[a{i}]")
+        partes.append(f"[v{i}][a{i}]")
+    fc.append(f"{''.join(partes)}concat=n={len(segs)}:v=1:a=1[v][a]")
+    fc.append(f"[v]setpts=PTS/{velocidad},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30[vo];"
+              f"[a]atempo={velocidad}{NORMALIZAR if volumen else ''}[ao]")
+    motor.correr(["ffmpeg", "-v", "error", "-y", "-i", str(crudo), "-filter_complex", ";".join(fc), "-map", "[vo]",
+                  "-map", "[ao]", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                  str(proyecto / "assets" / "talk_tight.mp4")],
+                 "preparacion_fallida", "No se pudo preparar el clip (cortar silencios).")
+    return len(segs)
+
+
+BROLL = re.compile(r"^broll_\d{1,2}$")
+EXT_BROLL = (".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp")
+
+
+def copiar_broll(entradas: dict, proyecto: Path) -> None:
+    """B-roll (2026-12-14): las entradas `broll_<n>` van a assets/broll/broll_<n>.<ext>, que es lo que nombra el spec
+    (`broll_clip[].archivo`). Nombres y extensiones de una lista cerrada: nada de rutas raras dentro del proyecto."""
+    if not entradas:
+        return
+    destino = proyecto / "assets" / "broll"
+    destino.mkdir(parents=True, exist_ok=True)
+    for clave, origen in entradas.items():
+        ext = Path(origen).suffix.lower()
+        if BROLL.match(clave) and ext in EXT_BROLL:
+            shutil.copyfile(origen, destino / f"{clave}{ext}")
+
+
+OBJ3D = re.compile(r"^obj3d_\d{1,2}$")
+
+
+def copiar_objetos3d(entradas: dict, proyecto: Path) -> None:
+    """Objetos 3D (motor objeto3d, 2026-12-14): `obj3d_<n>` va a assets/3d/obj3d_<n>.webm, como nombra el spec."""
+    if not entradas:
+        return
+    destino = proyecto / "assets" / "3d"
+    destino.mkdir(parents=True, exist_ok=True)
+    for clave, origen in entradas.items():
+        if OBJ3D.match(clave) and Path(origen).suffix.lower() == ".webm":
+            shutil.copyfile(origen, destino / f"{clave}.webm")
+
+
+def preparar_efectos(spec: dict, proyecto: Path) -> None:
+    """Efectos de sonido propios (sfx.py) en assets/sfx del proyecto, solo si el spec los pide (`audio.sfx: "propios"`).
+    Sin esa clave los reels siguen sin efectos (P5)."""
+    audio = spec.get("audio")
+    if not (isinstance(audio, dict) and audio.get("sfx") == "propios"):
+        return
+    try:
+        sfx.generar(proyecto / "assets" / "sfx")
+    except (OSError, RuntimeError) as e:
+        raise motor.ErrorMotor("efectos_fallidos", "No se pudieron preparar los efectos de sonido.", str(e))
+
+
+MUSICA_SRC = "assets/music.m4a"
+MARGEN_MUSICA = 15.0  # segundos de música de más tras la voz: el kit alarga el reel un poco tras ella (cierre, fundido)
+MUSICA_POR_DEFECTO = {"bed": 0.2, "intro": 0.2, "media_start": 0}  # 20 % todo el rato (diseño 2026-12-14, parte B)
+
+
+def preparar_musica(ctx: motor.Contexto, spec: dict, proyecto: Path, duracion_s: float) -> dict:
+    """Música de la marca. Con `entradas.musica`, la pasa a AAC en assets/music.m4a, en bucle (`-stream_loop -1`) hasta
+    cubrir `duracion_s` + 15 s, y el spec apunta a ella (si el spec no trae `music`, va al 20 %). Sin `entradas.musica`,
+    se quita `music` del spec: nunca se usa una ruta que venga en el spec."""
+    if "musica" not in ctx.entrada["entradas"]:
+        if "music" not in spec:
+            return spec
+        s = copy.deepcopy(spec)
+        del s["music"]
+        return s
+    origen = ctx.ruta_entrada("musica")
+    destino = proyecto / MUSICA_SRC
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    motor.correr(["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(origen), "-map", "0:a:0", "-vn",
+                  "-t", f"{duracion_s + MARGEN_MUSICA:.3f}", "-c:a", "aac", "-b:a", "192k", str(destino)],
+                 "musica_fallida", "No se pudo preparar la música del reel. Sube la pista de nuevo en MP3, M4A o WAV.")
+    s = copy.deepcopy(spec)
+    previa = s.get("music") if isinstance(s.get("music"), dict) else MUSICA_POR_DEFECTO
+    s["music"] = {**previa, "src": MUSICA_SRC}
+    return s
+
+
+EXT_LOGO = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def preparar_logo(ctx: motor.Contexto, spec: dict, proyecto: Path) -> dict:
+    """Logo de la marca en el cierre (diseño 2026-12-14-logo-en-el-cierre). Con `entradas.logo` (la app lo lee de Mi marca
+    al encolar), lo copia a assets/brand/logo.<ext> y pone `brand.logo`. Sin la entrada (o con otra extensión), quita
+    `brand.logo`: nunca se usa una ruta que venga en el spec."""
+    s = copy.deepcopy(spec)
+    marca = s.get("brand") if isinstance(s.get("brand"), dict) else None
+    if marca is not None:
+        marca.pop("logo", None)
+    if "logo" not in ctx.entrada["entradas"]:
+        return s
+    origen = ctx.ruta_entrada("logo")
+    ext = origen.suffix.lower()
+    if ext not in EXT_LOGO:
+        ctx.aviso("El logo de la marca no es PNG, JPEG ni WebP: el reel sale sin logo.")
+        return s
+    destino = proyecto / "assets" / "brand" / f"logo{ext}"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(origen, destino)
+    s["brand"] = {**(marca or {}), "logo": f"assets/brand/logo{ext}"}
+    return s
+
+
+def trabajo(ctx: motor.Contexto) -> None:
+    video = ctx.ruta_entrada("video")
+    ruta_tr = ctx.ruta_entrada("transcripcion")
+    ruta_spec = ctx.ruta_entrada("spec")
+    try:
+        spec = json.loads(ruta_spec.read_text(encoding="utf-8"))
+        if not isinstance(spec, dict):
+            raise ValueError("el spec no es un objeto")
+    except (OSError, ValueError) as e:
+        raise motor.ErrorMotor("spec_invalido", "La receta del reel (spec.json) está dañada.", str(e))
+    try:
+        transcripcion = json.loads(ruta_tr.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise motor.ErrorMotor("transcripcion_invalida", "La transcripción no se puede leer.", str(e))
+    palabras = leer_palabras(transcripcion)
+    velocidad = leer_velocidad(ctx.opciones.get("velocidad"))
+    mejoras = leer_mejoras(ctx.opciones.get("mejoras"))
+    kit = buscar_kit()
+    motor.exigir_programa("ffmpeg")
+    if not tiene_audio(video):
+        raise motor.ErrorMotor("sin_audio", "El clip no tiene sonido: hace falta la voz para montar el reel.",
+                               "ffprobe no encontró pistas de audio")
+    cortes = leer_cortes(ctx.opciones.get("cortes"), motor.duracion_s(video))
+    if mejoras["muletillas"]:  # Q3: se restan igual que los cortes de la persona
+        cortes = cortes + cortes_de_muletillas(palabras)
+    palabras = [p for p in palabras if not dentro_de_un_corte(p, cortes)]
+    ruido = None
+    if mejoras["umbral_auto"]:  # Q4
+        media = volumen_medio(video)
+        ruido = umbral_silencio(media) if media is not None else None
+    rk = cargar_kit(kit)
+
+    proyecto = ctx.salida / "proyecto"
+    inicio = time.monotonic()
+    ctx.progreso(0.05, "creando el proyecto")
+    if not (proyecto / "index.html").exists():
+        correr_kit(kit, ["init", str(proyecto)], ctx.salida, "reelkit_fallido", "No se pudo crear el proyecto del reel.")
+    (proyecto / "assets" / "shots").mkdir(parents=True, exist_ok=True)
+    for clave in ctx.entrada["entradas"]:
+        if clave.startswith("captura_"):
+            copiar_captura(ctx.ruta_entrada(clave), proyecto / "assets" / "shots" / f"{clave[len('captura_'):]}.jpg")
+    copiar_broll({c: ctx.ruta_entrada(c) for c in ctx.entrada["entradas"] if c.startswith("broll_")}, proyecto)
+    copiar_objetos3d({c: ctx.ruta_entrada(c) for c in ctx.entrada["entradas"] if c.startswith("obj3d_")}, proyecto)
+    transcript = {"words": [{"text": p["texto"], "start": p["inicio"], "end": p["fin"]} for p in palabras]}
+    (proyecto / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
+
+    ctx.progreso(0.15, "cortando silencios")
+    segmentos = preparar_video(rk, video, proyecto, velocidad, ctx, cortes, ruido, mejoras["volumen"])
+    tramos = json.loads((proyecto / "segments.json").read_text(encoding="utf-8"))["segments"]
+    fin_voz = tramos[-1][1]
+    # Solo las palabras que suenan en el reel: una que cae en el silencio entre tramos (no en un corte) salía igual como
+    # subtítulo con el audio cortado (prueba real del 14-dic: «Ok,» al principio). La misma regla que la calidad.
+    montadas = calidad.palabras_montadas(transcript["words"], tramos)
+    if montadas and len(montadas) < len(transcript["words"]):
+        suenan = {(w["start"], w["end"], w["text"]) for w in montadas}
+        palabras = [p for p in palabras if (p["inicio"], p["fin"], p["texto"]) in suenan]
+        (proyecto / "transcript.json").write_text(json.dumps({"words": montadas}, ensure_ascii=False), encoding="utf-8")
+    if mejoras["cierre_sync"]:  # Q5
+        spec = cierre_sincronizado(spec, palabras, fin_voz)
+    if mejoras["enfasis"]:  # Q2
+        spec = enfasis_auto(spec, palabras)
+    spec, factor = adaptar_spec(cierre_al_final(spec, fin_voz), fin_voz)
+    if factor < 1.0:
+        ctx.aviso(f"La voz dura {fin_voz:.1f} s: se ajustaron los tiempos de la receta del reel (x{factor:.2f}).")
+    spec = preparar_musica(ctx, spec, proyecto, sum(b - a for a, b in tramos) / velocidad)
+    spec = preparar_logo(ctx, spec, proyecto)
+    (proyecto / "spec.json").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    preparar_efectos(spec, proyecto)
+    ctx.medir("preparar", inicio)
+
+    inicio = time.monotonic()
+    ctx.progreso(0.3, "renderizando el reel")
+    salida_kit = correr_kit(kit, ["render", "reel"], proyecto, "render_fallido", "No se pudo renderizar el reel.")
+    ctx.medir("render", inicio)
+    reel = proyecto / "renders" / "reel.mp4"
+    if not reel.is_file():
+        raise motor.ErrorMotor("render_fallido", "No se pudo renderizar el reel.", salida_kit[-3000:])
+    destino = ctx.salida / "reel.mp4"
+    shutil.copyfile(reel, destino)
+    ctx.anadir_archivo(destino, "video")
+    for linea in salida_kit.splitlines():
+        if linea.startswith("AVISO:"):
+            ctx.aviso(linea[len("AVISO:"):].strip())
+    version = re.search(r"hyperframes@([\d.]+)", " ".join(getattr(rk, "HF", [])))
+    ctx.datos.update({"duracion_s": motor.duracion_s(destino), "segmentos_voz": segmentos, "velocidad": velocidad,
+                      "hyperframes": version.group(1) if version else ""})
+    # Q1: control de calidad. Avisa, no bloquea (calidad.calcular no lanza).
+    ctx.progreso(0.95, "revisando la calidad")
+    informe = calidad.calcular(destino, proyecto)
+    ruta_calidad = ctx.salida / "calidad.json"
+    ruta_calidad.write_text(json.dumps(informe, ensure_ascii=False, indent=1), encoding="utf-8")
+    ctx.anadir_archivo(ruta_calidad, "json")
+    ctx.datos["calidad"] = informe
+
+
+if __name__ == "__main__":
+    sys.exit(motor.ejecutar("reelkit", trabajo))
